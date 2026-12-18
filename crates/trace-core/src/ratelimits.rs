@@ -63,6 +63,11 @@ pub const WINDOWS: &[WindowSpec] = &[
         hours: 168.0,
         live_only: true,
     },
+    WindowSpec {
+        id: "weekly_sonnet",
+        hours: 168.0,
+        live_only: true,
+    },
 ];
 
 /// Nom du produit auquel la fenêtre se rattache.

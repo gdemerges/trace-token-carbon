@@ -114,6 +114,32 @@ pub fn costs_between(events: &[Event], ranges: &[(i64, i64)], config: &Config) -
         .collect()
 }
 
+/// Début de la fenêtre sur laquelle se mesure le rythme courant.
+pub(crate) fn pace_start(now: i64) -> i64 {
+    now - PACE_DAYS * DAY_MS
+}
+
+/// Le total attendu en fin de mois, ou `None` quand on refuse de projeter.
+pub(crate) fn project(
+    spent: f64,
+    recent: f64,
+    oldest: Option<i64>,
+    now: i64,
+    month_end: i64,
+) -> Option<f64> {
+    // Ancienneté réelle des données : un rythme mesuré sur trois jours vaut
+    // un rythme, sur trois heures il ne vaut rien.
+    let history_days = oldest.map_or(0, |o| (now - o) / DAY_MS);
+    (history_days >= MIN_HISTORY_DAYS && recent > 0.0).then(|| {
+        // Si les données sont plus récentes que la fenêtre, on divise par
+        // leur durée réelle : diviser par sept sous-estimerait le rythme.
+        let span_days = history_days.clamp(MIN_HISTORY_DAYS, PACE_DAYS) as f64;
+        let per_day = recent / span_days;
+        let remaining_days = (month_end - now).max(0) as f64 / DAY_MS as f64;
+        spent + per_day * remaining_days
+    })
+}
+
 /// L'état du budget, ou `None` si aucun plafond n'est fixé.
 pub fn status(events: &[Event], config: &Config, now: i64) -> Option<BudgetStatus> {
     let limit = config
@@ -121,25 +147,15 @@ pub fn status(events: &[Event], config: &Config, now: i64) -> Option<BudgetStatu
         .filter(|l| l.is_finite() && *l > 0.0)?;
     let (month_start, month_end) = month_bounds(now);
 
-    let pace_from = now - PACE_DAYS * DAY_MS;
+    let pace_from = pace_start(now);
     let costs = costs_between(events, &[(month_start, now), (pace_from, now)], config);
     let (spent, spent_unknown) = costs[0];
     let (recent, recent_unknown) = costs[1];
 
     let percent = spent / limit * 100.0;
 
-    // Ancienneté réelle des données : un rythme mesuré sur trois jours vaut
-    // un rythme, sur trois heures il ne vaut rien.
     let oldest = events.iter().map(|e| e.ts).min();
-    let history_days = oldest.map_or(0, |o| (now - o) / DAY_MS);
-    let projected = (history_days >= MIN_HISTORY_DAYS && recent > 0.0).then(|| {
-        // Si les données sont plus récentes que la fenêtre, on divise par
-        // leur durée réelle : diviser par sept sous-estimerait le rythme.
-        let span_days = history_days.clamp(MIN_HISTORY_DAYS, PACE_DAYS) as f64;
-        let per_day = recent / span_days;
-        let remaining_days = (month_end - now).max(0) as f64 / DAY_MS as f64;
-        spent + per_day * remaining_days
-    });
+    let projected = project(spent, recent, oldest, now, month_end);
 
     let state = if spent >= limit {
         "over"

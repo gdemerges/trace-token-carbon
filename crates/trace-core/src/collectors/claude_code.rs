@@ -16,6 +16,7 @@
 use super::{
     parse_ts, Cause, Collected, CollectorState, Event, FileCursor, Quota, Stats, DEDUP_WINDOW,
 };
+use crate::models::mark_long_prompt;
 use crate::util::{now_ms, project_name, read_jsonl_from, walk_files, Tokens};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
@@ -109,6 +110,7 @@ pub fn extract_tokens(usage: &Value) -> Tokens {
         // `total` est ce que le fournisseur a facturé, pas une somme des
         // parties : les TTL sont déjà comptés dans `cache_write`.
         total: input + output + cache_read + cache_write,
+        ..Tokens::empty()
     }
 }
 
@@ -186,19 +188,22 @@ pub fn collect(configured_dir: Option<&str>, state: &CollectorState) -> Collecte
                 }
             }
 
-            let tokens = extract_tokens(&msg["usage"]);
+            let mut tokens = extract_tokens(&msg["usage"]);
             if tokens.total == 0 {
                 return;
             }
+            let model = msg["model"].as_str().unwrap_or("unknown");
+            mark_long_prompt(&mut tokens, model);
 
             events.push(Event {
                 ts: parse_ts(rec["timestamp"].as_str()).unwrap_or_else(now_ms),
                 source: SOURCE.to_string(),
-                model: msg["model"].as_str().unwrap_or("unknown").to_string(),
+                model: model.to_string(),
                 project: rec["cwd"].as_str().and_then(project_name),
                 session: rec["sessionId"].as_str().map(str::to_string),
                 tokens,
                 requests: 1,
+                subagent: rec["isSidechain"].as_bool().unwrap_or(false),
                 compacted: None,
             });
         });

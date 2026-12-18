@@ -23,6 +23,7 @@ fn event(ts: i64, model: &str, output: i64) -> Event {
             ..Tokens::empty()
         },
         requests: 1,
+        subagent: false,
         compacted: None,
     }
 }
@@ -38,6 +39,7 @@ fn report_for(events: Vec<Event>) -> String {
         sources: vec![],
         live_stats: None,
         cost: None,
+        loading: false,
     };
     let snap = core::snapshot(
         &state,

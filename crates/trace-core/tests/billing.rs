@@ -137,8 +137,8 @@ fn un_horodatage_en_secondes_comme_en_iso_est_reconnu() {
 fn le_cout_s_agrege_par_jour_et_accepte_les_deux_formes_de_montant() {
     // L'API rend le montant tantôt en nombre, tantôt en chaîne.
     let buckets = vec![
-        json!({ "starting_at": "2026-09-01T12:00:00Z", "results": [{ "amount": 1.25 }, { "amount": "2.75" }] }),
-        json!({ "starting_at": "2026-09-02T12:00:00Z", "results": [{ "amount": 4.0 }] }),
+        json!({ "starting_at": "2026-09-01T12:00:00Z", "results": [{ "amount": 125 }, { "amount": "275.0" }] }),
+        json!({ "starting_at": "2026-09-02T12:00:00Z", "results": [{ "amount": 400 }] }),
     ];
     let r = parse_cost_buckets(&buckets);
     assert!((r.total_usd - 8.0).abs() < 1e-9);
@@ -149,7 +149,7 @@ fn le_cout_s_agrege_par_jour_et_accepte_les_deux_formes_de_montant() {
 fn un_montant_illisible_est_ignore_pas_compte_comme_zero() {
     let buckets = vec![json!({
         "starting_at": "2026-09-01T12:00:00Z",
-        "results": [{ "amount": "pas un nombre" }, { "amount": 3.0 }]
+        "results": [{ "amount": "pas un nombre" }, { "amount": 300 }]
     })];
     assert!((parse_cost_buckets(&buckets).total_usd - 3.0).abs() < 1e-9);
 }

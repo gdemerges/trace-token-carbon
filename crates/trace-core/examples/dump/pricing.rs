@@ -14,8 +14,7 @@ fn tk(i: i64, o: i64, cr: i64, cw: i64, w5: i64, w1: i64) -> Tokens {
         cache_write: cw,
         cache_write5m: w5,
         cache_write1h: w1,
-        thinking: 0,
-        total: 0,
+        ..Tokens::empty()
     }
 }
 

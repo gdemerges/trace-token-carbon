@@ -62,6 +62,7 @@ fn snap_with(gauges: Vec<Gauge>, tokens_total: i64, cost: f64, grams: f64) -> Sn
             ..Tokens::empty()
         },
         requests: 1,
+        subagent: false,
         compacted: None,
     };
     let mut rep = report(
@@ -96,6 +97,8 @@ fn snap_with(gauges: Vec<Gauge>, tokens_total: i64, cost: f64, grams: f64) -> Sn
         has_keys: Default::default(),
         methodology: serde_json::Value::Null,
         stale_error: None,
+        subscriptions: vec![],
+        loading: false,
         budget: None,
         extra: serde_json::Value::Null,
     }

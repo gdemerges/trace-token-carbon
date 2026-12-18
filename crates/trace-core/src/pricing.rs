@@ -1,7 +1,7 @@
 //! Coût monétaire d'un volume de tokens, en USD.
 
 use crate::models::{Model, CACHE_MULTIPLIERS};
-use crate::util::Tokens;
+use crate::util::{LongPart, Tokens};
 
 /// Un fournisseur `local` fait tourner le modèle sur votre machine : le coût
 /// monétaire est nul, l'empreinte carbone ne l'est pas.
@@ -33,14 +33,28 @@ pub fn cost(tokens: &Tokens, model: &Model) -> Option<f64> {
     // PAS : c'est leur somme, gardée pour l'affichage et pour le calcul du
     // volume total. Le tarifer en plus reviendrait à compter deux fois toute
     // écriture de cache. La répartition entre les deux TTL est faite une seule
-    // fois, à la source, par [`Tokens::with_cache_write`].
-    Some(
-        per_million(tokens.input, p.input)
-            + per_million(tokens.output, p.output)
-            + per_million(tokens.cache_read, p.input * CACHE_MULTIPLIERS.read)
-            + per_million(tokens.cache_write5m, p.input * CACHE_MULTIPLIERS.write5m)
-            + per_million(tokens.cache_write1h, p.input * CACHE_MULTIPLIERS.write1h),
-    )
+    // fois, à la source, par [`Tokens::split_cache_write`].
+    let rate = |t: LongPart, input: f64, output: f64, cache_read: f64| {
+        per_million(t.input, input)
+            + per_million(t.output, output)
+            + per_million(t.cache_read, cache_read)
+            + per_million(t.cache_write5m, input * CACHE_MULTIPLIERS.write5m)
+            + per_million(t.cache_write1h, input * CACHE_MULTIPLIERS.write1h)
+    };
+    let all = LongPart {
+        input: tokens.input,
+        output: tokens.output,
+        cache_read: tokens.cache_read,
+        cache_write5m: tokens.cache_write5m,
+        cache_write1h: tokens.cache_write1h,
+    };
+    let base = |part| rate(part, p.input, p.output, p.cache_read_rate());
+    Some(match p.long_prompt {
+        Some(l) => {
+            base(all.minus(&tokens.long)) + rate(tokens.long, l.input, l.output, l.cache_read)
+        }
+        None => base(all),
+    })
 }
 
 /// Ce que le même volume aurait coûté SANS cache.
@@ -56,5 +70,15 @@ pub fn cost_without_cache(tokens: &Tokens, model: &Model) -> Option<f64> {
         };
     };
     let all_input = tokens.input + tokens.cache_read + tokens.cache_write;
-    Some(per_million(all_input, p.input) + per_million(tokens.output, p.output))
+    let l = tokens.long;
+    let long_input = l.input + l.cache_read + l.cache_write5m + l.cache_write1h;
+    Some(match p.long_prompt {
+        Some(long) => {
+            per_million(all_input - long_input, p.input)
+                + per_million(tokens.output - l.output, p.output)
+                + per_million(long_input, long.input)
+                + per_million(l.output, long.output)
+        }
+        None => per_million(all_input, p.input) + per_million(tokens.output, p.output),
+    })
 }

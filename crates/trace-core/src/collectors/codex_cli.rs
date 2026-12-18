@@ -12,6 +12,7 @@
 //! fenêtre — bien plus fiable que tout ce qu'on pourrait reconstruire.
 
 use super::{parse_ts, Cause, Collected, CollectorState, Event, FileCursor, Quota, Stats};
+use crate::models::mark_long_prompt;
 use crate::util::{now_ms, project_name, read_jsonl_from, walk_files, Tokens};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -80,12 +81,15 @@ pub fn collect(configured_dir: Option<&str>, state: &CollectorState) -> Collecte
                 if let Some(c) = p["cwd"].as_str() {
                     project = project_name(c);
                 }
-                if let Some(s) = p["session_id"].as_str() {
+                if let Some(s) = p["session_id"].as_str().or_else(|| p["id"].as_str()) {
                     session = Some(s.to_string());
                 }
                 return;
             }
-            if p["type"] == "turn_context" {
+            // `turn_context` est le type de la LIGNE, pas celui de sa charge.
+            // Ne regarder que la seconde laissait tout l'usage attribué à
+            // « codex », sans modèle ni tarif.
+            if rec["type"] == "turn_context" || p["type"] == "turn_context" {
                 if let Some(m) = p["model"].as_str() {
                     model = m.to_string();
                 }
@@ -152,25 +156,29 @@ pub fn collect(configured_dir: Option<&str>, state: &CollectorState) -> Collecte
                 return;
             }
 
+            let mut tokens = Tokens {
+                input,
+                output,
+                cache_read,
+                cache_write,
+                // Codex ne ventile pas ses TTL : tout part au 5 minutes,
+                // le plus courant, plutôt que d'être perdu.
+                cache_write5m: cache_write,
+                thinking: n(&u["reasoning_output_tokens"]),
+                total,
+                ..Tokens::empty()
+            };
+            mark_long_prompt(&mut tokens, &model);
+
             events.push(Event {
                 ts,
                 source: SOURCE.to_string(),
                 model: model.clone(),
                 project: project.clone(),
                 session: session.clone(),
-                tokens: Tokens {
-                    input,
-                    output,
-                    cache_read,
-                    cache_write,
-                    // Codex ne ventile pas ses TTL : tout part au 5 minutes,
-                    // le plus courant, plutôt que d'être perdu.
-                    cache_write5m: cache_write,
-                    cache_write1h: 0,
-                    thinking: n(&u["reasoning_output_tokens"]),
-                    total,
-                },
+                tokens,
                 requests: 1,
+                subagent: false,
                 compacted: None,
             });
         });

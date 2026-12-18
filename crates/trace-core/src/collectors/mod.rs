@@ -25,6 +25,9 @@ pub struct Event {
     pub session: Option<String>,
     pub tokens: Tokens,
     pub requests: i64,
+    /// Requête d'un sous-agent, et non de la conversation principale.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub subagent: bool,
     /// Marque posée par la compaction : un agrégat journalier déjà replié ne
     /// doit pas l'être une seconde fois.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -386,6 +389,68 @@ fn collect_oauth(config: &crate::store::Config, live: &anthropic_oauth::LiveStat
     out
 }
 
+/// Cadence des rapports de facturation. Leur granularité est la JOURNÉE : les
+/// redemander à chaque cycle d'une minute ne rapportait rien de plus.
+pub const BILLING_INTERVAL_MS: i64 = 15 * 60 * 1000;
+/// Après un échec, on n'attend pas un quart d'heure pour réessayer.
+const BILLING_RETRY_MS: i64 = 2 * 60 * 1000;
+
+struct BillingReading {
+    key: String,
+    lookback: i64,
+    at: i64,
+    cost: Option<billing::CostReport>,
+    errors: Vec<String>,
+}
+
+static BILLING_CACHE: std::sync::Mutex<Option<HashMap<&'static str, BillingReading>>> =
+    std::sync::Mutex::new(None);
+
+/// Interroge l'API, ou rend ce que le dernier appel en a dit.
+///
+/// Les événements, eux, ne sont pas rendus une seconde fois : ils sont déjà
+/// dans l'index. Le coût et les erreurs n'y sont pas, et doivent survivre.
+fn paced_billing(
+    id: &'static str,
+    key: Option<&str>,
+    lookback: i64,
+    force: bool,
+    collect: BillingCollectFn,
+) -> Collected {
+    let now = crate::util::now_ms();
+    let key_owned = key.unwrap_or_default().to_string();
+    if let Ok(cache) = BILLING_CACHE.lock() {
+        if let Some(c) = cache.as_ref().and_then(|m| m.get(id)).filter(|c| {
+            let wait = if c.errors.is_empty() {
+                BILLING_INTERVAL_MS
+            } else {
+                BILLING_RETRY_MS
+            };
+            !force && c.key == key_owned && c.lookback == lookback && now - c.at < wait
+        }) {
+            return Collected {
+                cost: c.cost.clone(),
+                errors: c.errors.clone(),
+                ..Collected::default()
+            };
+        }
+    }
+    let res = collect(key, lookback);
+    if let Ok(mut cache) = BILLING_CACHE.lock() {
+        cache.get_or_insert_with(HashMap::new).insert(
+            id,
+            BillingReading {
+                key: key_owned,
+                lookback,
+                at: now,
+                cost: res.cost.clone(),
+                errors: res.errors.clone(),
+            },
+        );
+    }
+    res
+}
+
 /// Un rapport de facturation d'organisation (Anthropic ou OpenAI).
 fn collect_billing(
     config: &crate::store::Config,
@@ -394,6 +459,7 @@ fn collect_billing(
     need_key: &'static str,
     key_fn: KeyFn,
     collect: BillingCollectFn,
+    force: bool,
 ) -> Partial {
     use crate::i18n::t;
     let key = key_fn(config);
@@ -411,7 +477,7 @@ fn collect_billing(
         entry.note = Some(t(need_key));
     } else {
         entry.available = true;
-        let mut res = collect(key, config.api_lookback_days);
+        let mut res = paced_billing(id, key, config.api_lookback_days, force, collect);
         entry.new_events = res.events.len();
         entry.stats = res.stats;
         if !res.errors.is_empty() {
@@ -440,14 +506,18 @@ pub fn collect_all(
     config: &crate::store::Config,
     state: &HashMap<String, CollectorState>,
     live: &anthropic_oauth::LiveState,
+    force: bool,
 ) -> CollectedAll {
+    if force {
+        anthropic_oauth::force_refresh();
+    }
     let parts: Vec<Partial> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(2 + BILLING.len());
         handles.push(scope.spawn(|| collect_ported(config, state)));
         handles.push(scope.spawn(|| collect_oauth(config, live)));
         for (id, label_key, need_key, key_fn, collect) in BILLING {
             handles.push(scope.spawn(move || {
-                collect_billing(config, id, label_key, need_key, *key_fn, *collect)
+                collect_billing(config, id, label_key, need_key, *key_fn, *collect, force)
             }));
         }
         handles

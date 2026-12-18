@@ -23,6 +23,45 @@ pub struct Tokens {
     pub cache_read: i64,
     pub thinking: i64,
     pub total: i64,
+    /// La part — déjà comptée ci-dessus — venue de requêtes au prompt long,
+    /// facturées plus cher par certains modèles. Voir
+    /// [`crate::models::mark_long_prompt`].
+    #[serde(skip_serializing_if = "LongPart::is_empty")]
+    pub long: LongPart,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LongPart {
+    pub input: i64,
+    pub output: i64,
+    pub cache_read: i64,
+    pub cache_write5m: i64,
+    pub cache_write1h: i64,
+}
+
+impl LongPart {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn add(&mut self, o: &Self) {
+        self.input += o.input;
+        self.output += o.output;
+        self.cache_read += o.cache_read;
+        self.cache_write5m += o.cache_write5m;
+        self.cache_write1h += o.cache_write1h;
+    }
+
+    pub fn minus(self, o: &Self) -> Self {
+        Self {
+            input: self.input - o.input,
+            output: self.output - o.output,
+            cache_read: self.cache_read - o.cache_read,
+            cache_write5m: self.cache_write5m - o.cache_write5m,
+            cache_write1h: self.cache_write1h - o.cache_write1h,
+        }
+    }
 }
 
 impl Tokens {
@@ -67,6 +106,7 @@ impl Tokens {
         self.cache_read += other.cache_read;
         self.thinking += other.thinking;
         self.total += other.total;
+        self.long.add(&other.long);
         self
     }
 }

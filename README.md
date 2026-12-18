@@ -19,7 +19,7 @@ npm run lint               # renderer lint, including unescaped-HTML checks
 cargo tauri build          # package for the current system
 ```
 
-Rust 1.89 or newer — the floor set by Tauri's own dependencies, and checked
+Rust 1.90 or newer — the floor set by Tauri's own dependencies, and checked
 in CI. On Linux, the system webview requires `libwebkit2gtk-4.1-dev`,
 `libappindicator3-dev`, and `librsvg2-dev`; the keychain integration
 requires `libdbus-1-dev` and `pkg-config`.
@@ -241,7 +241,7 @@ the API. In decreasing order of reliability:
      encouraging a reflex click on ⟳ at every check. Waiting out the cadence
      isn't an incident, so it isn't flagged as one — the red banner is
      reserved for actual failures;
-   - the ⟳ button bypasses the cadence.
+   - the ⟳ button bypasses the cadence, but never a backoff after a rejection.
 2. **Your manual reading.** If live data isn't available: type `/usage`,
    click "adjust" under the gauge, and enter the figure. TRACE cross-derives
    the per-product cap from it.
@@ -397,6 +397,29 @@ of the same length (the "vs. previous" column). A group that didn't exist
 then reads "new" instead of "+∞ %", and the arrow is hidden when the previous
 period is nearly empty — the same guard as the headline figures.
 
+## Is the subscription worth it?
+
+Enter what you pay per month for Claude or for Codex in the settings, and the
+dashboard compares it with what the **current month's** usage would have cost
+at published API rates: the ratio, the date the plan paid for itself, and the
+month-end projection (same refusals as the budget). Only local sources count:
+organization reports describe usage already billed per token.
+
+## Sub-agents
+
+Claude Code marks the requests its sub-agents make. The dashboard shows their
+share of Claude Code's tokens and what they cost. They are already included in
+every total.
+
+## Prices
+
+Published rates live in `crates/trace-core/src/models.rs`, with the date they
+were read. An entry covers only its own generation: a version the registry
+doesn't know keeps its provider and carbon profile but has **no price**, and
+the interface says so. Borrowing a neighbour's rate once overstated a month by
+77%. Long-prompt rates are applied request by request, when the log is read.
+Past usage is priced at today's rates.
+
 ## Privacy
 
 Everything is local. The logs analyzed contain your code and your
@@ -407,7 +430,7 @@ The network requests, exhaustively:
 | Destination | When | What's sent |
 |---|---|---|
 | `api.anthropic.com/api/oauth/usage` | every 15 min, if Claude Code is connected | the OAuth token already present on the machine |
-| `api.anthropic.com` (organization reports) | every cycle, **if** an Admin key is configured | the Admin key |
+| `api.anthropic.com` (organization reports) | every 15 min, **if** an Admin key is configured | the Admin key |
 | `api.openai.com` (organization report) | same | the Admin key |
 | `api.github.com` | at startup then once a day, if `checkUpdates` is enabled | nothing beyond the IP address and installed version |
 
@@ -494,9 +517,11 @@ The index is a SQLite database (`index.db`, SQLite embedded in the binary).
 Each cycle writes only what changed — the few requests added, the records
 folded by compaction — in a single transaction, where the earlier JSON index
 was rewritten in full every time something moved. It runs in WAL mode, so
-the CLI can read while the app writes. An `index.json` left by an earlier
-version is read once, moved into the database on the next write, then
-deleted.
+the CLI can read while the app writes. An `index.json` left by an
+earlier version is read once, moved into the database on the next write, then
+kept aside as `index.json.bak`: it can carry months the tools have since
+purged. For the same reason, a database that exists but can't be read is never
+written over.
 
 ### A single process writes the index
 

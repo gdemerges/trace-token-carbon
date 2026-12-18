@@ -31,6 +31,7 @@ fn ev(ts: i64, output: i64) -> Event {
         session: Some("s".into()),
         tokens: tokens(output),
         requests: 1,
+        subagent: false,
         compacted: None,
     }
 }

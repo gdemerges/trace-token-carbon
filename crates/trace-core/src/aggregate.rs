@@ -46,6 +46,8 @@ pub struct ModelSlice {
     #[serde(rename = "costUSD")]
     pub cost_usd: f64,
     pub cost_unknown: bool,
+    #[serde(rename = "gramsCO2e")]
+    pub grams_co2e: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -169,6 +171,7 @@ where
                             requests,
                             cost_usd: c.unwrap_or(0.0),
                             cost_unknown: c.is_none(),
+                            grams_co2e: est.grams_co2e.mid,
                         },
                         est,
                         cost_without_cache(&tokens, &model).unwrap_or(0.0),
@@ -218,6 +221,10 @@ pub struct DayModel {
     pub id: String,
     pub label: String,
     pub total: i64,
+    #[serde(rename = "costUSD")]
+    pub cost_usd: f64,
+    #[serde(rename = "gramsCO2e")]
+    pub grams_co2e: f64,
 }
 
 /// Série journalière continue : les jours sans usage valent zéro, pas un trou.
@@ -273,6 +280,8 @@ fn daily_series(events: &[Event], from: i64, to: i64, opts: &Options) -> Vec<Day
                             id: m.id.clone(),
                             label: m.label.clone(),
                             total: m.tokens.total,
+                            cost_usd: m.cost_usd,
+                            grams_co2e: m.grams_co2e,
                         })
                         .collect()
                 })
@@ -352,6 +361,46 @@ pub struct Totals {
     #[serde(rename = "cacheSavingsUSD")]
     pub cache_savings_usd: f64,
     pub cache_hit_ratio: f64,
+    pub subagents: Subagents,
+}
+
+/// Ce que les sous-agents de Claude Code ont consommé, déjà compris dans les
+/// totaux.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Subagents {
+    pub tokens: Tokens,
+    pub requests: i64,
+    #[serde(rename = "costUSD")]
+    pub cost_usd: f64,
+    pub cost_unknown: bool,
+    /// Part des tokens de Claude Code, de 0 à 1. Les autres sources ne disent
+    /// pas si une requête vient d'un sous-agent : les inclure la diluerait.
+    pub share: f64,
+}
+
+fn subagents(events: &[Event], opts: &Options) -> Subagents {
+    let own = |e: &&Event| e.source == crate::collectors::claude_code::SOURCE;
+    let all: i64 = events.iter().filter(own).map(|e| e.tokens.total).sum();
+    let picked: Vec<Event> = events
+        .iter()
+        .filter(own)
+        .filter(|e| e.subagent)
+        .cloned()
+        .collect();
+    let g = group_by(&picked, |_| Some(String::new()), opts).pop();
+    let tokens = g.as_ref().map(|g| g.tokens).unwrap_or_default();
+    Subagents {
+        tokens,
+        requests: g.as_ref().map_or(0, |g| g.requests),
+        cost_usd: g.as_ref().map_or(0.0, |g| g.cost_usd),
+        cost_unknown: g.as_ref().is_some_and(|g| g.cost_unknown),
+        share: if all > 0 {
+            tokens.total as f64 / all as f64
+        } else {
+            0.0
+        },
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -498,6 +547,7 @@ pub fn report(events: &[Event], opts: &Options) -> Report {
         } else {
             0.0
         },
+        subagents: subagents(&in_range, opts),
         carbon: carbon_total,
         tokens,
         requests,

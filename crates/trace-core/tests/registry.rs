@@ -181,3 +181,58 @@ fn le_cache_fait_bien_economiser() {
     };
     assert!(cost_without_cache(&t, &model) > cost(&t, &model));
 }
+
+#[test]
+fn une_generation_ne_prete_pas_son_tarif_a_la_suivante() {
+    // `^claude-opus-5` avalait `claude-opus-5-5` : 77 % de trop sur un mois.
+    let m = resolve_model("claude-opus-5-5", None);
+    assert_eq!(m.id, "claude-opus-5-5");
+    let t = Tokens {
+        input: 1_000_000,
+        output: 1_000_000,
+        cache_read: 1_000_000,
+        ..Tokens::empty()
+    };
+    assert!((cost(&t, &m).unwrap() - 24.2).abs() < 1e-9);
+    assert_eq!(
+        resolve_model("claude-haiku-4-5-20251001", None).id,
+        "claude-haiku-4-5"
+    );
+    assert_eq!(
+        resolve_model("claude-opus-5-20260701", None).id,
+        "claude-opus-5"
+    );
+    assert_eq!(resolve_model("gpt-6-luna", None).id, "gpt-6-luna");
+    assert_eq!(resolve_model("gpt-5-codex", None).id, "gpt-5");
+}
+
+#[test]
+fn une_version_inconnue_garde_sa_famille_mais_pas_de_tarif() {
+    let m = resolve_model("claude-opus-9-1", None);
+    assert_eq!(m.provider, "anthropic");
+    assert_eq!(m.family, "claude-opus");
+    assert!(m.pricing.is_none());
+}
+
+#[test]
+fn le_tarif_long_s_applique_requete_par_requete() {
+    let model = resolve_model("claude-haiku-5-5", None);
+    let mk = |cache_read| {
+        let mut t = Tokens {
+            cache_read,
+            output: 1_000,
+            ..Tokens::empty()
+        };
+        trace_core::models::mark_long_prompt(&mut t, "claude-haiku-5-5");
+        t
+    };
+    let short = mk(100_000);
+    let long = mk(100_001);
+    assert!(short.long.is_empty());
+    assert!((cost(&short, &model).unwrap() - 0.0015).abs() < 1e-9);
+    assert!((cost(&long, &model).unwrap() - 0.007_500_05).abs() < 1e-9);
+    // Additionner ne doit rien changer au prix.
+    let mut sum = short;
+    sum.add(&long);
+    assert!((cost(&sum, &model).unwrap() - 0.009_000_05).abs() < 1e-9);
+}

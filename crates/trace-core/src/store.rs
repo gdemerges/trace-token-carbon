@@ -134,6 +134,14 @@ pub struct AlertsConfig {
     pub projection: bool,
 }
 
+/// Le prix mensuel des abonnements, en dollars. Absent = pas de comparaison.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Subscriptions {
+    pub anthropic: Option<f64>,
+    pub openai: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
@@ -162,6 +170,7 @@ pub struct Config {
     /// Plafond de dépense mensuelle, en dollars, aux tarifs publiés. Absent =
     /// pas de budget : rien n'est calculé, rien n'est affiché.
     pub budget_monthly_usd: Option<f64>,
+    pub subscriptions: Subscriptions,
     // --- Interface ---
     /// `auto` suit la langue du système ; `fr` ou `en` la forcent.
     pub locale: String,
@@ -215,6 +224,7 @@ impl Default for Config {
                 projection: true,
             },
             budget_monthly_usd: None,
+            subscriptions: Subscriptions::default(),
             locale: "auto".into(),
             shortcut: "CommandOrControl+Alt+T".into(),
             launch_at_login: false,
@@ -445,30 +455,61 @@ pub struct Index {
     /// ont été remis à zéro. Non persisté.
     #[serde(skip)]
     pub reindexed: bool,
+    /// Ce que les collecteurs savaient extraire quand l'index a été écrit.
+    pub features: u32,
+    /// L'index existe mais n'a pas pu être lu. On travaille alors en mémoire,
+    /// et on n'écrit JAMAIS : synchroniser la base sur un index vide en
+    /// effacerait tout l'historique que les outils ont déjà purgé.
+    #[serde(skip)]
+    pub unreadable: bool,
 }
 
 pub const INDEX_VERSION: u32 = 2;
 
+/// À incrémenter quand un collecteur apprend à lire un champ de plus : les
+/// journaux encore présents sont alors relus une fois, et les événements déjà
+/// connus complétés sur place.
+///
+/// 1 : sous-agents, prompts longs, modèle des tours Codex.
+const INDEX_FEATURES: u32 = 1;
+
 fn empty_index() -> Index {
     Index {
         version: INDEX_VERSION,
+        features: INDEX_FEATURES,
         ..Index::default()
     }
 }
 
 pub fn load_index(config: &Config) -> Index {
-    let Some(idx) = read_stored_index() else {
-        return empty_index();
+    let idx = match read_stored_index() {
+        Ok(Some(idx)) => idx,
+        Ok(None) => return empty_index(),
+        Err(()) => {
+            return Index {
+                unreadable: true,
+                ..empty_index()
+            }
+        }
     };
     if idx.version != INDEX_VERSION {
-        return empty_index();
+        return Index {
+            // Écrit par une version plus récente : on n'y touche pas.
+            unreadable: idx.version > INDEX_VERSION,
+            ..empty_index()
+        };
     }
+    adapt_index(idx, config)
+}
 
+/// Remet les offsets à zéro quand l'index en mémoire ne suffit plus : la
+/// rétention s'est élargie, ou les collecteurs lisent davantage qu'avant.
+pub fn adapt_index(idx: Index, config: &Config) -> Index {
     // Rétention élargie : l'historique élagué ne reviendra pas tout seul, les
     // collecteurs reprenant leur lecture à un offset. On remet les offsets à
     // zéro pour forcer une relecture complète — quelques centaines de
     // millisecondes, c'est indolore.
-    if idx.retention_days < config.retention_days {
+    if idx.retention_days < config.retention_days || idx.features < INDEX_FEATURES {
         return Index {
             version: INDEX_VERSION,
             collectors: HashMap::new(),
@@ -479,6 +520,7 @@ pub fn load_index(config: &Config) -> Index {
             // repliées : la borne de compaction voyage avec l'index pour que
             // la fusion sache écarter ce détail redevenu inutile.
             compacted_through: idx.compacted_through,
+            unreadable: idx.unreadable,
             reindexed: true,
             ..Index::default()
         };
@@ -544,10 +586,11 @@ pub fn compact(
             .map(|d| d.timestamp_millis())
             .unwrap_or(e.ts);
         let key = format!(
-            "{hour}\u{0}{}\u{0}{}\u{0}{}",
+            "{hour}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
             e.source,
             e.model,
-            e.project.as_deref().unwrap_or("")
+            e.project.as_deref().unwrap_or(""),
+            e.subagent
         );
 
         match buckets.get_mut(&key) {
@@ -568,6 +611,7 @@ pub fn compact(
                         session: None,
                         tokens: e.tokens,
                         requests: if e.requests != 0 { e.requests } else { 1 },
+                        subagent: e.subagent,
                         compacted: Some("hour".to_string()),
                     },
                 );
@@ -603,19 +647,25 @@ pub fn compact(
 pub fn index_signature(idx: &Index, retention_days: i64) -> String {
     let last = |v: &[Event]| v.last().map(|e| e.ts).unwrap_or(0);
     let last_q = |v: &[Quota]| v.last().map(|q| q.ts).unwrap_or(0);
+    // Un agrégat journalier se remplace sans changer ni le nombre d'événements
+    // ni leur date : le volume, lui, bouge.
+    let volume: i64 = idx.events.iter().map(|e| e.tokens.total).sum();
+    let (files, offsets) = idx
+        .collectors
+        .values()
+        .flat_map(|c| c.files.values())
+        .fold((0usize, 0u64), |(n, sum), f| (n + 1, sum + f.offset));
     format!(
-        "{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{files}|{offsets}|{}|{}",
         retention_days,
         idx.events.len(),
+        volume,
         last(&idx.events),
         idx.quota.len(),
         last_q(&idx.quota),
         idx.compacted_through,
-        // Les offsets des collecteurs changent dès qu'un fichier grossit, même
-        // si aucune ligne exploitable n'en sort.
-        serde_json::to_string(&idx.collectors)
-            .map(|s| s.len())
-            .unwrap_or(0)
+        idx.live.fetched_at,
+        idx.live.retry_after,
     )
 }
 
@@ -654,7 +704,12 @@ pub fn save_index(idx: Index, config: &Config) -> Index {
         quota: idx.quota.into_iter().filter(|q| q.ts >= cutoff).collect(),
         live: idx.live,
         reindexed: false,
+        features: INDEX_FEATURES,
+        unreadable: idx.unreadable,
     };
+    if trimmed.unreadable {
+        return trimmed;
+    }
 
     let signature = index_signature(&trimmed, config.retention_days);
     {
@@ -675,12 +730,12 @@ pub fn save_index(idx: Index, config: &Config) -> Index {
             if let Ok(mut last) = LAST_SIGNATURE.lock() {
                 *last = Some(signature);
             }
-            // L'ancien index JSON est désormais dans la base. Le garder
-            // laisserait une copie de tout l'historique, que plus rien ne
-            // met à jour, à côté de celle qui fait foi.
+            // L'ancien index JSON est désormais dans la base. On le met de
+            // côté sans le détruire : il porte des mois que les outils ont
+            // purgés, et aucune relecture ne les rendrait.
             let legacy = legacy_index_path();
             if legacy.exists() {
-                let _ = fs::remove_file(legacy);
+                let _ = fs::rename(&legacy, legacy.with_extension("json.bak"));
             }
         }
         Err(e) => log::error!("index : écriture impossible : {e}"),
@@ -697,6 +752,9 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
 CREATE TABLE IF NOT EXISTS quota (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cursors (
+  source TEXT NOT NULL, path TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (source, path)
+);
 ";
 
 fn open_db() -> rusqlite::Result<Connection> {
@@ -776,6 +834,38 @@ fn sync_rows(tx: &Transaction, table: &str, rows: Vec<(i64, String)>) -> rusqlit
     Ok(())
 }
 
+/// Les offsets de lecture, une ligne par fichier suivi.
+///
+/// Ils tenaient dans un seul champ JSON — 400 Ko pour deux cents journaux —
+/// réécrit en entier dès qu'UN fichier grossissait.
+fn sync_cursors(
+    tx: &Transaction,
+    collectors: &HashMap<String, CollectorState>,
+) -> rusqlite::Result<()> {
+    let mut existing: HashMap<(String, String), String> = {
+        let mut stmt = tx.prepare("SELECT source, path, data FROM cursors")?;
+        let rows = stmt.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut upsert = tx.prepare(
+        "INSERT INTO cursors (source, path, data) VALUES (?1, ?2, ?3)
+         ON CONFLICT(source, path) DO UPDATE SET data = excluded.data",
+    )?;
+    for (source, state) in collectors {
+        for (path, cursor) in &state.files {
+            let data = to_json(cursor);
+            if existing.remove(&(source.clone(), path.clone())).as_ref() != Some(&data) {
+                upsert.execute(params![source, path, data])?;
+            }
+        }
+    }
+    let mut delete = tx.prepare("DELETE FROM cursors WHERE source = ?1 AND path = ?2")?;
+    for (source, path) in existing.keys() {
+        delete.execute(params![source, path])?;
+    }
+    Ok(())
+}
+
 fn write_db(idx: &Index) -> rusqlite::Result<()> {
     let mut conn = open_db()?;
     // IMMEDIATE : le verrou d'écriture est pris d'entrée, pas au premier
@@ -793,12 +883,19 @@ fn write_db(idx: &Index) -> rusqlite::Result<()> {
             ("retentionDays", idx.retention_days.to_string()),
             ("compactAfterDays", idx.compact_after_days.to_string()),
             ("compactedThrough", idx.compacted_through.to_string()),
-            ("collectors", to_json(&idx.collectors)),
+            ("features", idx.features.to_string()),
+            (
+                "sources",
+                to_json(&idx.collectors.keys().collect::<Vec<_>>()),
+            ),
             ("live", to_json(&idx.live)),
         ] {
             meta.execute(params![k, v])?;
         }
     }
+    // L'emplacement des offsets avant la table `cursors`.
+    tx.execute("DELETE FROM meta WHERE key = 'collectors'", [])?;
+    sync_cursors(&tx, &idx.collectors)?;
     sync_rows(
         &tx,
         "events",
@@ -827,7 +924,7 @@ fn read_db() -> rusqlite::Result<Option<Index>> {
     let Some(version) = meta.get("version").and_then(|v| v.parse().ok()) else {
         return Ok(None);
     };
-    let num = |k: &str| meta.get(k).and_then(|v| v.parse().ok()).unwrap_or(0);
+    let num = |k: &str| -> i64 { meta.get(k).and_then(|v| v.parse().ok()).unwrap_or(0) };
     let rows = |table: &str| -> rusqlite::Result<Vec<String>> {
         let mut stmt = conn.prepare(&format!("SELECT data FROM {table} ORDER BY ts, rowid"))?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
@@ -844,17 +941,44 @@ fn read_db() -> rusqlite::Result<Option<Index>> {
         .filter_map(|d| serde_json::from_str(d).ok())
         .collect();
     let json = |k: &str| meta.get(k).map(String::as_str).unwrap_or("");
+    let mut collectors: HashMap<String, CollectorState> =
+        serde_json::from_str(json("collectors")).unwrap_or_default();
+    for source in serde_json::from_str::<Vec<String>>(json("sources")).unwrap_or_default() {
+        collectors.entry(source).or_default();
+    }
+    {
+        let mut stmt = conn.prepare("SELECT source, path, data FROM cursors")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (source, path, data) = row?;
+            if let Ok(cursor) = serde_json::from_str(&data) {
+                collectors
+                    .entry(source)
+                    .or_default()
+                    .files
+                    .insert(path, cursor);
+            }
+        }
+    }
     Ok(Some(Index {
         version,
         updated_at: num("updatedAt"),
         retention_days: num("retentionDays"),
         compact_after_days: num("compactAfterDays"),
         compacted_through: num("compactedThrough"),
-        collectors: serde_json::from_str(json("collectors")).unwrap_or_default(),
+        collectors,
         events,
         quota,
         live: serde_json::from_str(json("live")).unwrap_or_default(),
         reindexed: false,
+        features: num("features") as u32,
+        unreadable: false,
     }))
 }
 
@@ -863,17 +987,20 @@ fn read_db() -> rusqlite::Result<Option<Index>> {
 /// L'ancien fichier n'est pas converti ici — un lecteur n'écrit pas. Il est
 /// repris en mémoire, et c'est la prochaine écriture du processus
 /// propriétaire qui le verse dans la base puis le supprime.
-fn read_stored_index() -> Option<Index> {
+///
+/// `Err` quand un index existe mais ne se lit pas : ce n'est pas la même chose
+/// que son absence, et l'appelant ne doit surtout pas écrire par-dessus.
+fn read_stored_index() -> Result<Option<Index>, ()> {
     if index_path().exists() {
         return match read_db() {
-            Ok(idx) => idx,
+            Ok(idx) => Ok(idx),
             Err(e) => {
                 log::error!("index : lecture impossible : {e}");
-                None
+                Err(())
             }
         };
     }
-    read_json::<Index>(&legacy_index_path())
+    Ok(read_json::<Index>(&legacy_index_path()))
 }
 
 /// Somme de tokens vide, exposée pour les appelants qui construisent un index

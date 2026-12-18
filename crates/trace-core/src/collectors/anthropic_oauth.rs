@@ -268,10 +268,20 @@ pub fn normalize_window(key: &str) -> Option<&'static str> {
     let candidate = if has(&["five_hour", "5h", "session", "fivehour"]) {
         "five_hour"
     } else if has(&["seven_day", "weekly", "week", "7d"]) {
-        if k.contains("opus") {
-            "weekly_opus"
-        } else {
-            "weekly"
+        // Une limite hebdomadaire propre à un modèle n'est PAS la limite
+        // globale : les confondre affichait l'une à la place de l'autre, au
+        // hasard de l'ordre des clés dans la réponse.
+        let rest = ["seven_day", "weekly", "week", "7d"]
+            .iter()
+            .find_map(|p| k.split_once(p))
+            .map(|(a, b)| format!("{a}{b}"))
+            .unwrap_or_default();
+        let rest = rest.trim_matches(|c: char| !c.is_alphanumeric());
+        match rest {
+            "" | "all" | "all_models" | "limit" => "weekly",
+            r if r.contains("opus") => "weekly_opus",
+            r if r.contains("sonnet") => "weekly_sonnet",
+            _ => return None,
         }
     } else if k.contains("opus") {
         "weekly_opus"

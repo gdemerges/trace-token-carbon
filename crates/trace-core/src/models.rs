@@ -11,6 +11,7 @@
 //!    modèles propriétaires. D'où `confidence` et les bornes min/max, qui se
 //!    propagent jusqu'à la fourchette carbone affichée.
 
+use crate::util::{LongPart, Tokens};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -88,6 +89,37 @@ pub struct Pricing {
     pub input: f64,
     /// USD par million de tokens de sortie.
     pub output: f64,
+    /// USD par million de tokens LUS en cache. Absent = 0,1x l'entrée, le
+    /// multiplicateur historique ; les modèles récents descendent plus bas.
+    #[serde(default, rename = "cacheRead", skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<f64>,
+    /// Le tarif des requêtes au prompt long, quand le fournisseur en a un.
+    #[serde(
+        default,
+        rename = "longPrompt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub long_prompt: Option<LongPrompt>,
+}
+
+/// Tarif appliqué à TOUTE la requête dès que son prompt — cache compris —
+/// dépasse le seuil.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LongPrompt {
+    /// En tokens d'entrée, strictement au-delà.
+    pub threshold: i64,
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+}
+
+impl Pricing {
+    /// Tarif de lecture du cache, multiplicateur par défaut compris.
+    pub fn cache_read_rate(&self) -> f64 {
+        self.cache_read
+            .unwrap_or(self.input * CACHE_MULTIPLIERS.read)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,16 +234,124 @@ struct Entry {
 }
 
 const fn price(input: f64, output: f64) -> Option<Pricing> {
-    Some(Pricing { input, output })
+    Some(Pricing {
+        input,
+        output,
+        cache_read: None,
+        long_prompt: None,
+    })
 }
 
-/// Le registre. Les motifs sont testés DANS L'ORDRE : les entrées les plus
+/// Un tarif dont la lecture de cache ne suit pas le multiplicateur commun.
+const fn price_cached(input: f64, output: f64, cache_read: f64) -> Option<Pricing> {
+    Some(Pricing {
+        input,
+        output,
+        cache_read: Some(cache_read),
+        long_prompt: None,
+    })
+}
+
+/// Un tarif à deux étages : `long` est (entrée, sortie, lecture de cache).
+const fn price_tiered(
+    short: (f64, f64, f64),
+    threshold: i64,
+    long: (f64, f64, f64),
+) -> Option<Pricing> {
+    Some(Pricing {
+        input: short.0,
+        output: short.1,
+        cache_read: Some(short.2),
+        long_prompt: Some(LongPrompt {
+            threshold,
+            input: long.0,
+            output: long.1,
+            cache_read: long.2,
+        }),
+    })
+}
+
+/// Seuil des tarifs « contexte long » d'OpenAI.
+const OPENAI_LONG: i64 = 272_000;
+
+/// Le registre. Tarifs relevés le 2026-12-18 sur
+/// platform.claude.com/docs/en/about-claude/pricing et
+/// developers.openai.com/api/docs/pricing.
+///
+/// Une génération ne couvre QUE ses propres identifiants : `claude-opus-5`
+/// avalait `claude-opus-5-5` et le chiffrait 77 % trop cher sans rien dire.
+/// Une version absente d'ici tombe dans `FAMILIES`, sans tarif.
+///
+/// Les motifs sont testés DANS L'ORDRE : les entrées les plus
 /// spécifiques doivent précéder les plus générales, sinon `claude-opus-4`
 /// avalerait `claude-opus-4-5`.
 const REGISTRY: &[Entry] = &[
     // ---- Anthropic ---------------------------------------------------------
     Entry {
-        pattern: r"^claude-mythos-5",
+        pattern: r"^claude-mythos-5-2",
+        id: "claude-mythos-5-2",
+        label: "Claude Mythos 5.2",
+        provider: "anthropic",
+        family: "claude-fable",
+        pricing: price_cached(8.0, 40.0, 0.2),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^claude-fable-5-2",
+        id: "claude-fable-5-2",
+        label: "Claude Fable 5.2",
+        provider: "anthropic",
+        family: "claude-fable",
+        pricing: price_cached(8.0, 40.0, 0.2),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^claude-mythos-5-1",
+        id: "claude-mythos-5-1",
+        label: "Claude Mythos 5.1",
+        provider: "anthropic",
+        family: "claude-fable",
+        pricing: price_cached(10.0, 50.0, 0.25),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^claude-fable-5-1",
+        id: "claude-fable-5-1",
+        label: "Claude Fable 5.1",
+        provider: "anthropic",
+        family: "claude-fable",
+        pricing: price_cached(10.0, 50.0, 0.25),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^claude-opus-5-5",
+        id: "claude-opus-5-5",
+        label: "Claude Opus 5.5",
+        provider: "anthropic",
+        family: "claude-opus",
+        pricing: price_cached(4.0, 20.0, 0.2),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^claude-sonnet-5-5",
+        id: "claude-sonnet-5-5",
+        label: "Claude Sonnet 5.5",
+        provider: "anthropic",
+        family: "claude-sonnet",
+        pricing: price_cached(2.0, 10.0, 0.1),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^claude-haiku-5-5",
+        id: "claude-haiku-5-5",
+        label: "Claude Haiku 5.5",
+        provider: "anthropic",
+        family: "claude-haiku",
+        pricing: price_tiered((0.1, 0.5, 0.01), 100_000, (0.5, 2.5, 0.05)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^claude-mythos-5($|-20|\[)",
         id: "claude-mythos-5",
         label: "Claude Mythos 5",
         provider: "anthropic",
@@ -220,7 +360,7 @@ const REGISTRY: &[Entry] = &[
         context: Some(1_000_000),
     },
     Entry {
-        pattern: r"^claude-fable-5",
+        pattern: r"^claude-fable-5($|-20|\[)",
         id: "claude-fable-5",
         label: "Claude Fable 5",
         provider: "anthropic",
@@ -229,7 +369,7 @@ const REGISTRY: &[Entry] = &[
         context: Some(1_000_000),
     },
     Entry {
-        pattern: r"^claude-opus-5",
+        pattern: r"^claude-opus-5($|-20|\[)",
         id: "claude-opus-5",
         label: "Claude Opus 5",
         provider: "anthropic",
@@ -283,7 +423,7 @@ const REGISTRY: &[Entry] = &[
         context: Some(200_000),
     },
     Entry {
-        pattern: r"^claude-opus-4",
+        pattern: r"^claude-opus-4($|-0|-20|@|\[)",
         id: "claude-opus-4-0",
         label: "Claude Opus 4",
         provider: "anthropic",
@@ -292,7 +432,7 @@ const REGISTRY: &[Entry] = &[
         context: Some(200_000),
     },
     Entry {
-        pattern: r"^claude-(3-)?opus",
+        pattern: r"^claude-(3-opus|opus-3)",
         id: "claude-3-opus",
         label: "Claude Opus 3",
         provider: "anthropic",
@@ -301,7 +441,7 @@ const REGISTRY: &[Entry] = &[
         context: Some(200_000),
     },
     Entry {
-        pattern: r"^claude-sonnet-5",
+        pattern: r"^claude-sonnet-5($|-20|\[)",
         id: "claude-sonnet-5",
         label: "Claude Sonnet 5",
         provider: "anthropic",
@@ -328,7 +468,7 @@ const REGISTRY: &[Entry] = &[
         context: Some(200_000),
     },
     Entry {
-        pattern: r"^claude-sonnet-4",
+        pattern: r"^claude-sonnet-4($|-0|-20|@|\[)",
         id: "claude-sonnet-4-0",
         label: "Claude Sonnet 4",
         provider: "anthropic",
@@ -383,7 +523,151 @@ const REGISTRY: &[Entry] = &[
     },
     // ---- OpenAI ------------------------------------------------------------
     Entry {
-        pattern: r"^gpt-5.*mini",
+        pattern: r"^gpt-6\.3-astra",
+        id: "gpt-6.3-astra",
+        label: "GPT-6.3 Astra",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price_tiered((8.0, 40.0, 0.4), OPENAI_LONG, (16.0, 60.0, 0.8)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-6\.2-astra",
+        id: "gpt-6.2-astra",
+        label: "GPT-6.2 Astra",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price_tiered((8.0, 40.0, 0.4), OPENAI_LONG, (16.0, 60.0, 0.8)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-6\.2-sol",
+        id: "gpt-6.2-sol",
+        label: "GPT-6.2 Sol",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price_tiered((2.0, 10.0, 0.1), OPENAI_LONG, (4.0, 15.0, 0.2)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-6\.1-sol",
+        id: "gpt-6.1-sol",
+        label: "GPT-6.1 Sol",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price_tiered((2.0, 10.0, 0.1), OPENAI_LONG, (4.0, 15.0, 0.2)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-6\.1-terra",
+        id: "gpt-6.1-terra",
+        label: "GPT-6.1 Terra",
+        provider: "openai",
+        family: "gpt-mid",
+        pricing: price_tiered((1.0, 5.0, 0.05), OPENAI_LONG, (2.0, 7.5, 0.1)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-6-astra",
+        id: "gpt-6-astra",
+        label: "GPT-6 Astra",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price_tiered((10.0, 50.0, 1.0), OPENAI_LONG, (20.0, 75.0, 2.0)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-6-sol",
+        id: "gpt-6-sol",
+        label: "GPT-6 Sol",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price_tiered((2.0, 10.0, 0.2), OPENAI_LONG, (4.0, 15.0, 0.4)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-6-luna",
+        id: "gpt-6-luna",
+        label: "GPT-6 Luna",
+        provider: "openai",
+        family: "gpt-small",
+        pricing: price_tiered((0.1, 0.5, 0.01), OPENAI_LONG, (0.2, 0.75, 0.02)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-5\.6-sol",
+        id: "gpt-5.6-sol",
+        label: "GPT-5.6 Sol",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price_tiered((5.0, 30.0, 0.5), OPENAI_LONG, (10.0, 45.0, 1.0)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-5\.6-terra",
+        id: "gpt-5.6-terra",
+        label: "GPT-5.6 Terra",
+        provider: "openai",
+        family: "gpt-mid",
+        pricing: price_tiered((2.0, 12.0, 0.2), OPENAI_LONG, (4.0, 18.0, 0.4)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-5\.6-luna",
+        id: "gpt-5.6-luna",
+        label: "GPT-5.6 Luna",
+        provider: "openai",
+        family: "gpt-small",
+        pricing: price_tiered((0.2, 1.2, 0.02), OPENAI_LONG, (0.4, 1.8, 0.04)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-5\.5($|-20)",
+        id: "gpt-5.5",
+        label: "GPT-5.5",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price_tiered((5.0, 30.0, 0.5), OPENAI_LONG, (10.0, 45.0, 1.0)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-5\.4-mini",
+        id: "gpt-5.4-mini",
+        label: "GPT-5.4 mini",
+        provider: "openai",
+        family: "gpt-small",
+        pricing: price(0.75, 4.5),
+        context: Some(400_000),
+    },
+    Entry {
+        pattern: r"^gpt-5\.4($|-20)",
+        id: "gpt-5.4",
+        label: "GPT-5.4",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price_tiered((2.5, 15.0, 0.25), OPENAI_LONG, (5.0, 22.5, 0.5)),
+        context: Some(1_000_000),
+    },
+    Entry {
+        pattern: r"^gpt-5\.2($|-20|-codex)",
+        id: "gpt-5.2",
+        label: "GPT-5.2",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price(1.75, 14.0),
+        context: Some(400_000),
+    },
+    Entry {
+        pattern: r"^gpt-5\.1($|-20|-codex$)",
+        id: "gpt-5.1",
+        label: "GPT-5.1",
+        provider: "openai",
+        family: "gpt-frontier",
+        pricing: price(1.25, 10.0),
+        context: Some(400_000),
+    },
+    Entry {
+        pattern: r"^gpt-5(-codex)?-mini",
         id: "gpt-5-mini",
         label: "GPT-5 mini",
         provider: "openai",
@@ -392,7 +676,7 @@ const REGISTRY: &[Entry] = &[
         context: Some(400_000),
     },
     Entry {
-        pattern: r"^gpt-5",
+        pattern: r"^gpt-5($|-20|-codex)",
         id: "gpt-5",
         label: "GPT-5",
         provider: "openai",
@@ -454,6 +738,19 @@ const REGISTRY: &[Entry] = &[
         pricing: price(1.25, 10.0),
         context: Some(400_000),
     },
+];
+
+/// Les familles reconnues quand la version précise ne l'est pas : le
+/// fournisseur et l'ordre de grandeur carbone restent justes, le TARIF reste
+/// inconnu. Emprunter celui d'une version voisine donne un chiffre faux que
+/// rien ne signale.
+const FAMILIES: &[(&str, &str, &str)] = &[
+    ("claude-fable", "anthropic", "claude-fable"),
+    ("claude-mythos", "anthropic", "claude-fable"),
+    ("claude-opus", "anthropic", "claude-opus"),
+    ("claude-sonnet", "anthropic", "claude-sonnet"),
+    ("claude-haiku", "anthropic", "claude-haiku"),
+    ("gpt-", "openai", "gpt-frontier"),
 ];
 
 static COMPILED: LazyLock<Vec<(Regex, &'static Entry)>> = LazyLock::new(|| {
@@ -539,6 +836,18 @@ pub fn resolve_model(raw: &str, overrides: Option<&HashMap<String, ModelOverride
         };
     }
 
+    if let Some((_, provider, family)) = FAMILIES.iter().find(|(p, _, _)| key.starts_with(p)) {
+        return Model {
+            id: key.clone(),
+            label: key,
+            provider: provider.to_string(),
+            family: family.to_string(),
+            pricing: None,
+            context: None,
+            params: param_profile(family),
+        };
+    }
+
     Model {
         id: key.clone(),
         label: key,
@@ -547,5 +856,27 @@ pub fn resolve_model(raw: &str, overrides: Option<&HashMap<String, ModelOverride
         pricing: None,
         context: None,
         params: param_profile("unknown"),
+    }
+}
+
+/// Marque une requête facturée au tarif « prompt long » de son modèle.
+///
+/// À faire requête par requête, à la collecte : le seuil porte sur UN prompt,
+/// et plus rien ne permet de le retrouver une fois les tokens additionnés.
+pub fn mark_long_prompt(tokens: &mut Tokens, raw_model: &str) {
+    let Some(long) = resolve_model(raw_model, None)
+        .pricing
+        .and_then(|p| p.long_prompt)
+    else {
+        return;
+    };
+    if tokens.input + tokens.cache_read + tokens.cache_write > long.threshold {
+        tokens.long = LongPart {
+            input: tokens.input,
+            output: tokens.output,
+            cache_read: tokens.cache_read,
+            cache_write5m: tokens.cache_write5m,
+            cache_write1h: tokens.cache_write1h,
+        };
     }
 }

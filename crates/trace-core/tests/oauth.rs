@@ -108,3 +108,10 @@ fn une_structure_profondement_imbriquee_ne_fait_pas_boucler_l_extraction() {
         "au-delà de la profondeur admise, on n'invente rien"
     );
 }
+
+#[test]
+fn une_limite_hebdomadaire_par_modele_n_est_pas_la_limite_globale() {
+    assert_eq!(normalize_window("seven_day_sonnet"), Some("weekly_sonnet"));
+    assert_eq!(normalize_window("seven_day_oauth_apps"), None);
+    assert_eq!(normalize_window("limits.weekly"), None);
+}

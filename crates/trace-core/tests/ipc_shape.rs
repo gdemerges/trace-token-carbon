@@ -31,6 +31,7 @@ fn sample_report() -> Value {
             ..Tokens::empty()
         },
         requests: 1,
+        subagent: false,
         compacted: None,
     }];
     let opts = Options {

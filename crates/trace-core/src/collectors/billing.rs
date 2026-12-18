@@ -277,10 +277,11 @@ pub fn parse_anthropic_buckets(buckets: &[Value]) -> Vec<Event> {
                     cache_write,
                     cache_write5m,
                     cache_write1h,
-                    thinking: 0,
                     total,
+                    ..Tokens::empty()
                 },
                 requests: n(&r["num_requests"]).max(1),
+                subagent: false,
                 compacted: None,
             });
         }
@@ -318,6 +319,7 @@ pub fn parse_openai_buckets(buckets: &[Value]) -> Vec<Event> {
                     ..Tokens::empty()
                 },
                 requests: n(&r["num_model_requests"]).max(1),
+                subagent: false,
                 compacted: None,
             });
         }
@@ -339,6 +341,8 @@ pub fn parse_cost_buckets(buckets: &[Value]) -> CostReport {
             let Some(amount) = amount.filter(|a| a.is_finite()) else {
                 continue;
             };
+            // L'API compte en centimes de dollar.
+            let amount = amount / 100.0;
             report.total_usd += amount;
             *report.by_day.entry(crate::util::day_key(ts)).or_default() += amount;
         }

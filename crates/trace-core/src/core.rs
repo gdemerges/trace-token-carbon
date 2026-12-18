@@ -32,6 +32,25 @@ fn quota_key(q: &Quota) -> String {
     format!("{}|{}|{}|{}", q.source, q.ts, q.kind, q.resets_at)
 }
 
+/// Complète sur place les événements connus avec ce qu'une relecture en dit.
+///
+/// Une relecture rapporte les mêmes requêtes, parfois mieux décrites qu'à la
+/// première indexation : un modèle enfin reconnu, la marque d'un sous-agent.
+/// On ne retire jamais rien ici, on précise.
+fn enrich_events(existing: &mut [Event], incoming: &[Event]) {
+    if incoming.is_empty() {
+        return;
+    }
+    let by_key: HashMap<String, &Event> = incoming.iter().map(|e| (event_key(e), e)).collect();
+    for e in existing.iter_mut().filter(|e| e.compacted.is_none()) {
+        if let Some(fresh) = by_key.get(&event_key(e)) {
+            e.model.clone_from(&fresh.model);
+            e.tokens = fresh.tokens;
+            e.subagent = fresh.subagent;
+        }
+    }
+}
+
 fn merge_records<T, F, K>(existing: Vec<T>, incoming: Vec<T>, key_of: F, ts_of: K) -> Vec<T>
 where
     F: Fn(&T) -> String,
@@ -69,12 +88,43 @@ pub struct State {
     /// Le coût facturé par le fournisseur : la seule vérification externe du
     /// chiffre estimé localement.
     pub cost: Option<crate::collectors::billing::CostReport>,
+    /// Vrai tant qu'aucune source n'a été lue : on n'affiche que ce que
+    /// l'index avait retenu la dernière fois.
+    pub loading: bool,
+}
+
+/// L'état tel que l'index l'a laissé, sans lire une source ni toucher au
+/// réseau. C'est ce qui permet à l'application de s'ouvrir tout de suite.
+pub fn load(config: Config) -> State {
+    let index = store::load_index(&config);
+    State {
+        events: index.events.clone(),
+        quota: index.quota.clone(),
+        sources: Vec::new(),
+        live_stats: None,
+        cost: None,
+        loading: true,
+        index,
+        config,
+    }
 }
 
 /// Rafraîchit toutes les sources et rend l'état à afficher.
 pub fn refresh(config: Config, persist: bool) -> State {
     let idx = store::load_index(&config);
-    let collected = collect_all(&config, &idx.collectors, &idx.live);
+    refresh_from(idx, config, persist, false)
+}
+
+/// Le même rafraîchissement, à partir d'un index déjà en mémoire. `force`
+/// court-circuite la cadence des relevés réseau, pas leur report après échec.
+pub fn refresh_from(idx: Index, config: Config, persist: bool, force: bool) -> State {
+    let idx = if idx.unreadable {
+        store::load_index(&config) // l'empêchement était peut-être passager
+    } else {
+        store::adapt_index(idx, &config)
+    };
+    let unreadable = idx.unreadable;
+    let collected = collect_all(&config, &idx.collectors, &idx.live, force);
 
     // Deux régimes de fusion, parce que deux natures d'enregistrement.
     //
@@ -84,7 +134,7 @@ pub fn refresh(config: Config, persist: bool) -> State {
     // la même règle faisait empiler les états successifs — à une minute de
     // cadence, la journée courante finissait comptée mille fois.
     let compacted_through = idx.compacted_through;
-    let (previous_daily, previous_stream): (Vec<Event>, Vec<Event>) = idx
+    let (previous_daily, mut previous_stream): (Vec<Event>, Vec<Event>) = idx
         .events
         .into_iter()
         .partition(|e| provenance::is_daily_grain(&e.source));
@@ -102,6 +152,7 @@ pub fn refresh(config: Config, persist: bool) -> State {
         .filter(|e| e.ts >= compacted_through)
         .collect();
 
+    enrich_events(&mut previous_stream, &incoming_stream);
     let stream = merge_records(previous_stream, incoming_stream, event_key, |e| e.ts);
     let daily = provenance::merge_daily(previous_daily, incoming_daily);
     let mut events = stream;
@@ -143,6 +194,7 @@ pub fn refresh(config: Config, persist: bool) -> State {
         quota,
         compacted_through,
         live: collected.live.clone(),
+        unreadable,
         ..Index::default()
     };
 
@@ -162,6 +214,7 @@ pub fn refresh(config: Config, persist: bool) -> State {
         sources: collected.sources,
         live_stats: collected.live_stats,
         cost: collected.cost,
+        loading: false,
         index,
         config,
     }
@@ -209,6 +262,9 @@ pub struct Snapshot {
     pub stale_error: Option<String>,
     /// Le budget mensuel, quand un plafond est fixé.
     pub budget: Option<crate::budget::BudgetStatus>,
+    /// La rentabilité de chaque abonnement dont le prix est renseigné.
+    pub subscriptions: Vec<crate::subscription::SubscriptionStatus>,
+    pub loading: bool,
     /// Ce que les sources rapportent au-delà des tokens — pour l'instant, le
     /// coût facturé par Anthropic.
     pub extra: serde_json::Value,
@@ -344,6 +400,8 @@ pub fn snapshot(state: &State, opts: &SnapshotOptions) -> Snapshot {
         }),
         stale_error: None,
         budget: crate::budget::status(&state.events, config, now_ms()),
+        subscriptions: crate::subscription::status(&state.events, config, now_ms()),
+        loading: state.loading,
         extra: match &state.cost {
             Some(c) => serde_json::json!({ "anthropic-api": { "cost": c } }),
             None => serde_json::json!({}),

@@ -52,6 +52,7 @@ fn event(ts: i64, total: i64) -> Event {
             ..Tokens::empty()
         },
         requests: 1,
+        subagent: false,
         compacted: None,
     }
 }
@@ -619,4 +620,80 @@ fn un_quota_trop_ancien_est_elague_comme_les_evenements() {
     ];
     let saved = store::save_index(idx, &config);
     assert_eq!(saved.quota.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Ne jamais perdre l'historique
+// ---------------------------------------------------------------------------
+
+#[test]
+fn un_index_illisible_n_est_jamais_ecrase() {
+    let _s = Sandbox::new("illisible");
+    let garbage = b"ceci n'est pas une base SQLite, mais elle pourrait etre reparee";
+    std::fs::write(store::index_path(), garbage).unwrap();
+    let config = Config::default();
+
+    let mut idx = store::load_index(&config);
+    assert!(idx.unreadable);
+    idx.events = vec![event(trace_core::util::now_ms(), 1)];
+    store::save_index(idx, &config);
+    assert_eq!(std::fs::read(store::index_path()).unwrap(), garbage);
+}
+
+#[test]
+fn l_ancien_index_json_est_garde_de_cote() {
+    let _s = Sandbox::new("bak");
+    let now = trace_core::util::now_ms();
+    let text = serde_json::to_string(&index_with(vec![event(now, 33)])).unwrap();
+    std::fs::write(store::legacy_index_path(), &text).unwrap();
+    let config = Config::default();
+    store::save_index(store::load_index(&config), &config);
+    let bak = store::legacy_index_path().with_extension("json.bak");
+    assert_eq!(std::fs::read_to_string(bak).unwrap(), text);
+}
+
+#[test]
+fn les_offsets_se_mettent_a_jour_fichier_par_fichier() {
+    use trace_core::collectors::{CollectorState, FileCursor};
+    let _s = Sandbox::new("offsets");
+    let config = Config::default();
+    let now = trace_core::util::now_ms();
+    let save = |files: &[(&str, u64)]| {
+        let mut idx = index_with(vec![event(now, 1)]);
+        let files = files
+            .iter()
+            .map(|(p, offset)| {
+                let cursor = FileCursor {
+                    offset: *offset,
+                    ..Default::default()
+                };
+                (p.to_string(), cursor)
+            })
+            .collect();
+        idx.collectors
+            .insert("claude-code".into(), CollectorState { files });
+        store::save_index(idx, &config);
+        store::load_index(&config).collectors["claude-code"]
+            .files
+            .iter()
+            .map(|(p, c)| (p.clone(), c.offset))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(save(&[("a", 1), ("b", 2)]).len(), 2);
+    let after = save(&[("a", 5)]);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after["a"], 5);
+}
+
+#[test]
+fn un_index_d_avant_les_sous_agents_est_relu_sans_rien_perdre() {
+    let now = trace_core::util::now_ms();
+    let mut old = index_with(vec![event(now, 10)]);
+    old.retention_days = Config::default().retention_days;
+    old.features = 0;
+    old.collectors
+        .insert("claude-code".into(), Default::default());
+    let idx = store::adapt_index(old, &Config::default());
+    assert!(idx.collectors.is_empty());
+    assert_eq!(idx.events.len(), 1);
 }
