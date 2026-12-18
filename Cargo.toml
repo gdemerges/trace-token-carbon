@@ -38,7 +38,7 @@ ureq = { version = "2", default-features = false, features = ["tls", "json", "gz
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 # L'index : SQLite embarqué (`bundled`), pour ne dépendre d'aucune
 # bibliothèque installée et avoir la même version sur les trois systèmes.
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 # La façade de journalisation : le cœur signale, l'hôte décide où ça va —
 # un fichier tournant pour l'application, stderr pour la CLI.
 log = "0.4"
