@@ -7,6 +7,32 @@ import { initI18n, applyStaticI18n, t, lang } from '../shared/i18n.js';
 const $ = (id) => document.getElementById(id);
 
 let snap = null;
+let request = 0;
+
+/** Relit l'instantané ; une réponse dépassée par une plus récente est ignorée. */
+async function load(fetch = () => window.trace.getSnapshot()) {
+  const mine = ++request;
+  const next = await fetch();
+  if (mine !== request) return;
+  snap = next;
+  render();
+  if (snap.loading) setTimeout(() => { if (snap.loading) load(); }, 1500);
+}
+
+/** Au-delà, le contenu défile : le popover ne couvre jamais tout l'écran. */
+const MAX_HEIGHT = 720;
+
+/**
+ * Donne à la fenêtre la hauteur de son contenu. Une hauteur fixe laissait un
+ * tiers de vide sous deux jauges, et coupait la quatrième.
+ */
+function fit() {
+  const shell = document.querySelector('.shell');
+  const height = Math.min(MAX_HEIGHT, Math.ceil(
+    shell.querySelector('header').offsetHeight + $('body').offsetHeight + shell.querySelector('footer').offsetHeight + 2
+  ));
+  if (height > 2 && height !== window.innerHeight) window.trace.resizePopover(height);
+}
 
 /** Une fenêtre, à l'intérieur d'un bloc produit. */
 function renderWindow(g) {
@@ -14,19 +40,22 @@ function renderWindow(g) {
   row.className = 'win';
 
   const shown = g.percent == null
-    ? `<span class="faint num" style="font-size:11px">${esc(t('gauges.used', { amount: tokens(g.used) }))}</span>`
+    ? `<span class="faint num" style="font-size:12px">${esc(t('gauges.used', { amount: tokens(g.used) }))}</span>`
     : `${g.approximate ? '≈ ' : ''}${pct(g.percent)}`;
 
   // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
   row.innerHTML = `<div class="win-top">
       <span class="wname">${esc(g.label)}</span>
       <span class="val num ${g.percent >= 85 ? 'c-hot' : ''}${g.approximate ? ' faint' : ''}">${shown}</span>
-    </div><div class="bar"></div>
+    </div>${g.percent == null ? '' : '<div class="bar"></div>'}
     <div class="win-meta faint"><span>${esc(timingLabel(g))}</span>${
       projectionLabel(g) ? `<span class="proj c-hot">${esc(projectionLabel(g))}</span>` : ''
     }</div>`;
 
-  requestAnimationFrame(() => gauge(row.querySelector('.bar'), g.percent, { height: 8, approximate: g.approximate }));
+  // Sans échelle, pas de barre : vide, elle se lirait « 0 % ».
+  if (g.percent != null) {
+    requestAnimationFrame(() => gauge(row.querySelector('.bar'), g.percent, { height: 8, approximate: g.approximate, label: g.fullLabel || g.label }));
+  }
   return row;
 }
 
@@ -51,8 +80,13 @@ function renderBlock(block) {
 }
 
 function render() {
-  const body = $('body');
   if (!snap) return;
+  paint();
+  fit();
+}
+
+function paint() {
+  const body = $('body');
 
   const tot = snap.report.totals;
   $('range-label').textContent = t('ui.days', { n: snap.range.days });
@@ -60,9 +94,10 @@ function render() {
   $('status').className = `status legend ${snap.staleError ? 'c-hot' : ''}`;
 
   if (!snap.report.eventCount) {
-    body.innerHTML = `<div class="empty">
-      <h2>${esc(t('popover.emptyTitle'))}</h2>
-      <p>${esc(t('popover.emptyBody'))}</p></div>`;
+    const [title, text] = snap.loading ? ['loading.title', 'loading.body'] : ['popover.emptyTitle', 'popover.emptyBody'];
+    body.innerHTML = `<div class="empty" role="status">
+      <h2>${esc(t(title))}</h2>
+      <p>${esc(t(text))}</p></div>`;
     return;
   }
 
@@ -99,8 +134,7 @@ $('open-dash').onclick = () => window.trace.openDashboard();
 $('quit').onclick = () => window.trace.quit();
 $('refresh').onclick = async () => {
   $('status').textContent = t('ui.reading');
-  snap = await window.trace.refresh();
-  render();
+  await load(() => window.trace.refresh());
 };
 
 // Échap referme, comme n'importe quel popover du système.
@@ -109,10 +143,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) window.trace.openDashboard();
 });
 
-window.trace.onUpdate((payload) => {
-  snap = payload;
-  render();
-});
+window.trace.onUpdate(() => load());
+// Rouvert après être resté caché : on relit, plutôt que de montrer le dernier
+// état peint avant la fermeture.
+window.addEventListener('focus', () => { if (snap) load(); });
 
 (async () => {
   // Le catalogue AVANT le premier rendu : peindre puis corriger ferait
@@ -120,10 +154,13 @@ window.trace.onUpdate((payload) => {
   initI18n(await window.trace.getStrings());
   applyStaticI18n();
   document.documentElement.lang = lang();
-  snap = await window.trace.getSnapshot();
   const cfg = await window.trace.getConfig();
-  $('shortcut-hint').textContent = (cfg.shortcut || '').replace('CommandOrControl', navigator.platform.includes('Mac') ? '⌘' : 'Ctrl').replace(/\+/g, ' ');
-  render();
+  const mac = navigator.platform.includes('Mac');
+  $('shortcut-hint').textContent = (cfg.shortcut || '')
+    .replace('CommandOrControl', mac ? '⌘' : 'Ctrl')
+    .replace('Alt', mac ? '⌥' : 'Alt')
+    .replace(/\+/g, ' ');
+  await load();
   // L'horodatage « il y a N s » doit vieillir tout seul tant que le popover est ouvert.
   setInterval(() => { if (snap && !snap.staleError) $('status').textContent = ago(snap.generatedAt); }, 5000);
 })();

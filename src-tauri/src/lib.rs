@@ -46,7 +46,9 @@ fn update_tray(app: &tauri::AppHandle, snapshot: &trace_core::core::Snapshot) {
     let config = app.state::<state::AppState>().config();
 
     if let Ok(image) = tray_image(present::tray_fill(snapshot)) {
-        let _ = tray.set_icon(Some(image));
+        // `set_icon` seul remet le mode gabarit à faux : l'icône cessait de
+        // suivre le thème de la barre dès la première mise à jour.
+        let _ = tray.set_icon_with_as_template(Some(image), cfg!(target_os = "macos"));
     }
     // Le titre n'existe que sur macOS ; ailleurs, c'est la jauge peinte dans
     // l'icône qui porte l'information.
@@ -137,22 +139,32 @@ fn toggle_popover(app: &tauri::AppHandle) {
     if win.is_visible().unwrap_or(false) {
         let _ = win.hide();
     } else {
-        windows::place_under_menu_bar(&win);
+        windows::place_popover(&win);
         let _ = win.show();
         let _ = win.set_focus();
+        // Caché, il n'a pas suivi les derniers rafraîchissements.
+        signal_update(app);
     }
 }
 
 fn tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    use trace_core::i18n::t;
     let dashboard = MenuItem::with_id(
         app,
         "dashboard",
-        "Tableau de bord",
+        t("ui.openDashboard"),
         true,
         Some("CmdOrCtrl+Return"),
     )?;
-    let quit = MenuItem::with_id(app, "quit", "Quitter TRACE", true, Some("CmdOrCtrl+Q"))?;
+    let quit = MenuItem::with_id(app, "quit", t("ui.quit"), true, Some("CmdOrCtrl+Q"))?;
     Menu::with_items(app, &[&dashboard, &quit])
+}
+
+/// Refait le menu de l'icône, dont les libellés suivent la langue.
+pub(crate) fn rebuild_tray_menu(app: &tauri::AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), tray_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -217,6 +229,7 @@ pub fn run() {
             commands::calibrate,
             commands::dashboard_open,
             commands::popover_close,
+            commands::popover_resize,
             commands::export_csv,
             commands::export_report,
             commands::shortcut_status,
@@ -246,7 +259,7 @@ pub fn run() {
                 .icon(tray_image(None)?)
                 // Sur macOS l'icône est un gabarit : le système la teinte selon
                 // le thème de la barre, ce qu'aucune couleur figée ne sait faire.
-                .icon_as_template(true)
+                .icon_as_template(cfg!(target_os = "macos"))
                 .menu(&tray_menu(&handle)?)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -304,7 +317,7 @@ pub fn run() {
             // réelle à fenêtres ouvertes plutôt qu'au repos.
             if cfg!(debug_assertions) || std::env::var_os("TRACE_DEV_SHOW").is_some() {
                 if let Some(win) = windows::popover(&handle) {
-                    windows::place_under_menu_bar(&win);
+                    windows::place_popover(&win);
                     let _ = win.show();
                 }
                 let _ = windows::show_dashboard(&handle);
@@ -321,6 +334,15 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+            // Plus de fenêtre, plus d'icône dans le Dock.
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::WindowEvent::Destroyed)
+                && window.label() == windows::DASHBOARD
+            {
+                let _ = window
+                    .app_handle()
+                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "popover" {
                     api.prevent_close();
@@ -330,11 +352,23 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("construction de l'application")
-        .run(|_app, event| {
+        .run(|app, event| {
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
             match event {
                 // Fermer le tableau de bord ne quitte pas : TRACE reste dans
                 // la barre d'état, c'est tout son propos.
-                tauri::RunEvent::ExitRequested { api, .. } => api.prevent_exit(),
+                // Un code de sortie, lui, signe un `app.exit()` : c'est
+                // « Quitter », et le retenir rendait l'application
+                // impossible à fermer.
+                tauri::RunEvent::ExitRequested {
+                    api, code: None, ..
+                } => api.prevent_exit(),
+                // Clic sur l'icône du Dock.
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { .. } => {
+                    let _ = windows::show_dashboard(app);
+                }
                 // On relâche la marque de propriété en partant : le processus
                 // suivant n'a pas à attendre cinq minutes qu'elle périme.
                 tauri::RunEvent::Exit => trace_core::store::release_ownership(),
@@ -351,15 +385,10 @@ pub fn run() {
 /// fenêtres le temps de la lecture.
 fn start_refresh_loop(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
-        let interval = {
-            let state = app.state::<state::AppState>();
-            let secs = state.config().refresh_interval_sec.clamp(10, 3600);
-            std::time::Duration::from_secs(secs)
-        };
-        std::thread::sleep(interval);
-
+        // D'abord lire, ensuite attendre : le démarrage n'a fait que reprendre
+        // l'index, sans quoi les fenêtres attendraient le réseau pour s'ouvrir.
         let state = app.state::<state::AppState>();
-        state.refresh();
+        state.refresh(false);
 
         let snap = state.snapshot(&trace_core::core::SnapshotOptions::default());
 
@@ -370,16 +399,10 @@ fn start_refresh_loop(app: tauri::AppHandle) {
         // La barre d'état, elle, se met à jour dans tous les cas : c'est la
         // seule chose visible quand aucune fenêtre ne l'est.
         update_tray(&app, &snap);
-        // On ne peint que si quelqu'un regarde : recalculer un instantané
-        // complet pour l'envoyer à des fenêtres fermées était précisément ce
-        // que le dernier commit de la version Electron avait supprimé.
-        let watching = app
-            .webview_windows()
-            .values()
-            .any(|w| w.is_visible().unwrap_or(false));
-        if watching {
-            broadcast(&app, &snap);
-        }
+        signal_update(&app);
+
+        let secs = state.config().refresh_interval_sec.clamp(10, 3600);
+        std::thread::sleep(std::time::Duration::from_secs(secs));
     });
 }
 
@@ -412,7 +435,6 @@ fn start_update_checks(app: tauri::AppHandle) {
 /// Annonce une version disponible. L'interface, elle, ouvrira la page si
 /// l'utilisateur le demande — rien n'est installé sans son geste.
 fn notify_update(app: &tauri::AppHandle, found: &trace_core::update::Update) {
-    use tauri::Emitter;
     use tauri_plugin_notification::NotificationExt;
     use trace_core::i18n::t1;
 
@@ -432,7 +454,10 @@ fn notify_update(app: &tauri::AppHandle, found: &trace_core::update::Update) {
     }
     // L'interface reçoit aussi l'annonce : une notification système se rate,
     // un bandeau dans la fenêtre attend qu'on la regarde.
-    let _ = app.emit("trace:update-available", found);
+    // Elle voyage avec l'instantané : un événement se perdait si le tableau de
+    // bord n'était pas déjà ouvert.
+    app.state::<state::AppState>().set_update(found.clone());
+    signal_update(app);
 }
 
 /// Émet les notifications système décidées par le cœur.
@@ -451,8 +476,16 @@ fn notify(app: &tauri::AppHandle, notifications: Vec<trace_core::alerts::Notific
     }
 }
 
-/// Diffuse un nouvel instantané aux fenêtres ouvertes.
-fn broadcast<T: serde::Serialize + Clone>(app: &tauri::AppHandle, snapshot: &T) {
+/// Prévient les fenêtres visibles qu'il y a du neuf.
+///
+/// Un signal, pas un instantané : chaque vue redemande le sien, sur SA
+/// période. Envoyer celui par défaut remplaçait au bout d'une minute les sept
+/// jours affichés par trente, sous un bouton « 7 j » toujours enfoncé.
+pub(crate) fn signal_update(app: &tauri::AppHandle) {
     use tauri::Emitter;
-    let _ = app.emit("trace:update", snapshot);
+    for (label, win) in app.webview_windows() {
+        if win.is_visible().unwrap_or(false) {
+            let _ = app.emit_to(label.as_str(), "trace:update", ());
+        }
+    }
 }

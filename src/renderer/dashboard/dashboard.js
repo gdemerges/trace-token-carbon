@@ -1,15 +1,42 @@
 import { nf, tokens, usd, co2, energy, water, pct, ago, shortDate, esc } from '../shared/format.js';
-import { traceStrip, gauge, bars, rangeBar } from '../shared/charts.js';
+import { gauge, barChart, rangeBar, SHADES } from '../shared/charts.js';
 import { providerMark, PROVIDER_LABEL } from '../shared/marks.js';
 import { groupByProduct, originLabel, timingLabel, projectionLabel } from '../shared/gauges.js';
 import { initI18n, applyStaticI18n, t, intl, lang } from '../shared/i18n.js';
 
 const $ = (s) => document.querySelector(s);
 
+// Les feux de macOS recouvrent la barre ; ailleurs, rien à éviter.
+if (/mac/i.test(navigator.platform || '')) document.documentElement.classList.add('mac');
+
 let snap = null;
 let days = 30;
 let metric = 'tokens'; // grandeur affichée
 let grain = 'day'; // granularité : 'day' (série) ou 'hour' (profil)
+
+// ---------------------------------------------------------------------------
+// Lecture
+// ---------------------------------------------------------------------------
+
+let request = 0;
+
+/**
+ * Demande l'instantané de la période choisie. Rend faux si une demande plus
+ * récente est partie entre-temps.
+ *
+ * Les réponses n'arrivent pas toujours dans l'ordre : « Tout » puis « 7 j »
+ * cliqués vite peignaient la première réponse lente par-dessus la bonne.
+ */
+async function load(fetch = () => window.trace.getSnapshot({ days })) {
+  const mine = ++request;
+  const next = await fetch();
+  if (mine !== request) return false;
+  snap = next;
+  // La première passe de lecture n'est pas finie : le cœur préviendra, mais
+  // une annonce émise avant que la page n'écoute serait perdue.
+  if (snap.loading) setTimeout(() => { if (snap.loading) load().then((ok) => ok && requestRender()); }, 1500);
+  return true;
+}
 
 // ---------------------------------------------------------------------------
 // Héros
@@ -21,7 +48,7 @@ function trendChip(value, significant, inverse = true) {
   // Consommer plus n'est pas une bonne nouvelle : la hausse est signalée en
   // chaud, la baisse en neutre. La couleur ne félicite pas la croissance.
   const cls = up && inverse ? 'c-hot' : 'faint';
-  return `<span class="trend ${cls}">${up ? '▲' : '▼'} ${nf(Math.abs(value), 0)} %</span>`;
+  return `<span class="trend num ${cls}">${up ? '▲' : '▼'} ${nf(Math.abs(value), 0)} %</span>`;
 }
 
 /**
@@ -40,28 +67,31 @@ function changeCell(g, total) {
 }
 
 function renderHero() {
+  renderGauges();
+  const waiting = snap.loading && !snap.report.eventCount;
+  $('#figures').hidden = waiting;
+  if (waiting) return;
+
   const tot = snap.report.totals;
   const tr = snap.report.trend;
   const c = tot.carbon.gramsCO2e;
+  const chip = (v) => (tr.significant && v != null ? trendChip(v, true) : '');
 
   // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
   $('#figures').innerHTML = `
     <div class="fig"><div class="legend">${esc(t('hero.tokens'))}</div>
-      <div class="v num c-tokens">${tokens(tot.tokens.total)}</div>
-      <div class="x faint num">${esc(t('hero.requests', { n: nf(tot.requests) }))}${tr.significant ? ` · ${trendChip(tr.tokens, tr.significant)}` : ''}</div></div>
+      <div class="v"><span class="num c-tokens">${tokens(tot.tokens.total)}</span>${chip(tr.tokens)}</div>
+      <div class="x faint num">${esc(t('hero.requests', { n: nf(tot.requests) }))}</div></div>
     <div class="fig"><div class="legend">${esc(t('hero.cost'))}</div>
-      <div class="v num c-cost">${usd(tot.costUSD)}</div>
-      <div class="x faint num">${esc(t('hero.cacheSaved', { amount: usd(tot.cacheSavingsUSD) }))}${tr.significant ? ` · ${trendChip(tr.cost, tr.significant)}` : ''}</div></div>
+      <div class="v"><span class="num c-cost">${usd(tot.costUSD)}</span>${chip(tr.cost)}</div>
+      <div class="x faint num">${esc(t('hero.cacheSaved', { amount: usd(tot.cacheSavingsUSD) }))}</div></div>
     <div class="fig"><div class="legend">${esc(t('hero.carbon'))}</div>
-      <div class="v num c-carbon">${co2(c.mid)}</div>
-      <div class="x faint num">${co2(c.min)} – ${co2(c.max)}${tr.significant ? ` · ${trendChip(tr.carbon, tr.significant)}` : ''}</div></div>
+      <div class="v"><span class="num c-carbon">${co2(c.mid)}</span>${chip(tr.carbon)}</div>
+      <div class="x faint num">${co2(c.min)} – ${co2(c.max)}</div></div>
     <div class="fig"><div class="legend">${esc(t('hero.energy'))}</div>
-      <div class="v num">${energy(tot.carbon.energyWh.mid)}</div>
+      <div class="v"><span class="num">${energy(tot.carbon.energyWh.mid)}</span></div>
       <div class="x faint num">${energy(tot.carbon.energyWh.min)} – ${energy(tot.carbon.energyWh.max)}</div></div>`;
-
-  requestAnimationFrame(() =>
-    traceStrip($('#hero-strip'), snap.report.daily, { label: t('hero.stripLabel') })
-  );
+  for (const el of document.querySelectorAll('#figures .trend')) el.title = t('hero.versus');
 }
 
 // ---------------------------------------------------------------------------
@@ -115,68 +145,82 @@ function budgetCard() {
   return s;
 }
 
-function gaugesCard() {
-  const s = card('span-5', t('gauges.title'));
-  const wrap = document.createElement('div');
-  wrap.className = 'gauges';
+/**
+ * Les limites, en tête de page : c'est la seule information sur laquelle on
+ * peut encore agir dans l'heure. Un bloc par produit, ses fenêtres côte à côte.
+ */
+function renderGauges() {
+  const host = $('#gauges');
+  if (snap.loading && !snap.gauges.length) {
+    host.replaceChildren();
+    return;
+  }
+  const out = document.createDocumentFragment();
 
   if (!snap.gauges.length) {
-    wrap.innerHTML = `<div class="note">${esc(t('gauges.none'))}</div>`;
+    const none = document.createElement('div');
+    none.className = 'note';
+    none.textContent = t('gauges.none');
+    out.appendChild(none);
   }
 
   for (const block of groupByProduct(snap.gauges)) {
-    const b = document.createElement('div');
+    const b = document.createElement('section');
     b.className = 'block';
+    // Un produit à une seule fenêtre n'a pas besoin d'autant de place.
+    b.style.flexGrow = Math.min(3, block.gauges.length);
     // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
     b.innerHTML = `<div class="block-head">
         ${providerMark(block.provider, 14)}
-        <span class="pname">${esc(block.product)}</span>
+        <h2 class="pname">${esc(block.product)}</h2>
         ${block.origin ? `<span class="origin faint">${esc(block.origin)}</span>` : ''}
-      </div>`;
+      </div><div class="wins"></div>`;
 
     for (const g of block.gauges) {
       const row = document.createElement('div');
       row.className = 'win';
+      row.dataset.gauge = g.id;
 
-      // Sans échelle fiable, on n'invente pas de pourcentage : on montre ce
-      // qu'on sait vraiment, la consommation pondérée de la fenêtre.
-      const shown = g.percent == null
-        ? `<span class="faint num" style="font-size:12px">${esc(t('gauges.used', { amount: tokens(g.used) }))}</span>`
-        : `${g.approximate ? '≈ ' : ''}${pct(g.percent)}`;
+      // Sans échelle, ni pourcentage ni barre : une barre vide se lisait
+      // « 0 % », soit l'exact contraire de « on ne sait pas ».
+      const known = g.percent != null;
+      const shown = known
+        ? `${g.approximate ? '≈ ' : ''}${pct(g.percent)}`
+        : esc(t('gauges.used', { amount: tokens(g.used) }));
+      const action = known ? t('gauges.adjust') : t('gauges.define');
 
       // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
       row.innerHTML = `<div class="win-top">
           <span class="wname">${esc(g.label)}</span>
-          ${g.calibratable ? `<button class="calib" type="button">${esc(t('gauges.adjust'))}</button>` : ''}
-          <span class="val num ${g.percent >= 85 ? 'c-hot' : ''}${g.approximate ? ' faint' : ''}">${shown}</span>
-        </div><div class="bar"></div>
+          <span class="val num ${known ? '' : 'unscaled'} ${g.percent >= 85 ? 'c-hot' : ''}${g.approximate ? ' faint' : ''}">${shown}</span>
+        </div>${known ? '<div class="bar"></div>' : ''}
         <div class="win-meta faint"><span>${esc(timingLabel(g))}</span>${
           projectionLabel(g) ? `<span class="proj c-hot">${esc(t('gauge.atThisPace', { label: projectionLabel(g) }))}</span>` : ''
-        }${
-          block.origin ? '' : `<span class="right">${esc(originLabel(g))}</span>`
-        }</div>`;
+        }${block.origin || (!known && g.calibratable) ? '' : `<span>${esc(originLabel(g))}</span>`
+        }${g.calibratable ? `<button class="calib" type="button" data-keep="calib-${esc(g.id)}">${esc(action)}</button>` : ''}</div>`;
 
-      b.appendChild(row);
-      requestAnimationFrame(() => gauge(row.querySelector('.bar'), g.percent, { height: 9, approximate: g.approximate }));
-
+      b.lastElementChild.appendChild(row);
+      if (known) {
+        requestAnimationFrame(() =>
+          gauge(row.querySelector('.bar'), g.percent, { height: 10, approximate: g.approximate, label: g.fullLabel || g.label }));
+      }
       const calibBtn = row.querySelector('.calib');
       if (calibBtn) calibBtn.onclick = () => openCalibration(row, g);
     }
-    wrap.appendChild(b);
+    out.appendChild(b);
   }
-  s.appendChild(wrap);
+  host.replaceChildren(out);
 
   const ls = snap.liveStatus;
   if (ls && !ls.ok) {
     const wait = ls.nextAttemptIn > 0 ? ` ${t('live.retryIn', { n: Math.ceil(ls.nextAttemptIn / 60000) })}` : '';
     const titre = ls.waiting ? t('live.waiting') : t('live.unavailable');
-    s.insertAdjacentHTML('beforeend',
-      `<div class="note" style="margin-top:12px;padding:9px 10px;background:var(--hot-soft);border-radius:5px">
+    host.insertAdjacentHTML('beforeend',
+      `<div class="note live-warn">
         <strong class="c-hot">${esc(titre)}</strong> ${esc(ls.error)}.${esc(wait)}
         ${esc(t('live.lastGood'))}
       </div>`);
   }
-  return s;
 }
 
 /**
@@ -201,6 +245,7 @@ function openCalibration(row, g) {
   form.querySelector('input').focus();
 
   const close = () => { form.remove(); releaseRender(); };
+  form.onkeydown = (e) => { if (e.key === 'Escape') close(); };
 
   form.querySelector('[data-cancel]').onclick = close;
   form.onsubmit = async (e) => {
@@ -208,8 +253,15 @@ function openCalibration(row, g) {
     const value = Number(form.querySelector('input').value);
     const msg = form.querySelector('.calib-msg');
     const res = await window.trace.calibrate(g.id, value);
-    if (res.ok) close();
-    else { msg.textContent = res.error; msg.className = 'calib-msg c-hot'; }
+    if (!res.ok) {
+      msg.textContent = res.error;
+      msg.className = 'calib-msg c-hot';
+      return;
+    }
+    form.remove();
+    // L'échelle vient de changer : sans relire, la jauge garderait l'ancienne
+    // jusqu'au prochain cycle et le calage semblerait sans effet.
+    if (await load()) requestRender();
   };
 }
 
@@ -224,16 +276,18 @@ function openCalibration(row, g) {
  * tout aussi parlant.
  */
 function consumptionCard() {
-  const s = card('span-7 chart', t('consumption.title'));
+  const s = card('span-12 chart', t('consumption.title'));
 
   const seg = (options, current, onPick) => {
     const el = document.createElement('div');
     el.className = 'seg';
+    el.setAttribute('role', 'group');
     for (const [k, label] of options) {
       const b = document.createElement('button');
       b.textContent = label;
+      b.dataset.keep = `seg-${k}`;
       b.setAttribute('aria-pressed', String(current === k));
-      b.onclick = () => { onPick(k); render(); };
+      b.onclick = () => { onPick(k); chartActive = null; render(); };
       el.appendChild(b);
     }
     return el;
@@ -244,48 +298,118 @@ function consumptionCard() {
   controls.className = 'card-controls';
   controls.appendChild(seg([['day', t('consumption.byDay')], ['hour', t('consumption.byHour')]], grain, (k) => { grain = k; }));
   controls.appendChild(seg([['tokens', t('metric.tokens')], ['cost', t('metric.cost')], ['carbon', t('metric.carbon')]], metric, (k) => { metric = k; }));
-  head.appendChild(controls);
+  // À côté du titre et non dedans : un titre qui contient des boutons se lit
+  // en entier à chaque saut d'un lecteur d'écran.
+  const bar = document.createElement('div');
+  bar.className = 'card-head';
+  head.replaceWith(bar);
+  bar.append(head, controls);
 
-  // Le graphe occupe la hauteur restante : les cartes d'une même ligne
-  // s'alignent, et celle-ci ne laisse plus un vide sous ses barres.
   const host = document.createElement('div');
   host.className = 'chart-host';
+  host.dataset.keep = 'chart';
+  // Dès maintenant, et non au dessin : le focus se repose avant lui.
+  host.tabIndex = 0;
   s.appendChild(host);
 
-  const axis = document.createElement('div');
-  axis.className = 'faint num chart-axis';
-  s.appendChild(axis);
-
   const pick = { tokens: (x) => x.tokens.total ?? x.tokens, cost: (x) => x.costUSD, carbon: (x) => x.gramsCO2e }[metric];
-  const fmt = { tokens, cost: usd, carbon: co2 }[metric];
+  const part = { tokens: (m) => m.total, cost: (m) => m.costUSD, carbon: (m) => m.gramsCO2e }[metric];
+  const format = { tokens, cost: usd, carbon: co2 }[metric];
   const color = { tokens: 'var(--tokens)', cost: 'var(--cost)', carbon: 'var(--carbon)' }[metric];
 
+  let data;
+  let legend = [];
   if (grain === 'day') {
-    const d = snap.report.daily;
-    // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
-    axis.innerHTML = d.length
-      ? `<span>${shortDate(d[0].date)}</span><span>${shortDate(d[Math.floor(d.length / 2)].date)}</span><span>${shortDate(d[d.length - 1].date)}</span>`
-      : '';
-    requestAnimationFrame(() =>
-      bars(host, d.map((x) => ({ value: pick(x), color, title: `${x.date} — ${fmt(pick(x))}` })))
-    );
+    const rank = modelRanks(snap.report.daily);
+    const seen = new Set();
+    data = snap.report.daily.map((d) => {
+      const segments = daySegments(d, rank, pick(d), part);
+      for (const x of segments) if (x.value > 0) seen.add(x.label);
+      return {
+        title: longDate(d.date), axis: shortDate(d.date), segments,
+        lines: d.requests ? [t('chart.requests', { n: nf(d.requests) })] : [],
+      };
+    });
+    legend = [...rank.names, t('chart.other'), t('chart.unattributed')]
+      .filter((n) => seen.has(n))
+      .map((label) => [label, shadeOf(label, rank)]);
   } else {
-    const h = snap.report.hours;
     // Les heures creuses restent visibles : un profil de travail se lit autant
     // par ses trous que par ses pics.
-    // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
-    axis.innerHTML = [0, 6, 12, 18, 23].map((n) => `<span>${esc(t('consumption.hourAxis', { n: String(n).padStart(2, '0') }))}</span>`).join('');
-    requestAnimationFrame(() =>
-      bars(host, h.map((x) => ({
-        value: pick(x),
-        color,
-        highlight: x.hour === new Date().getHours(),
-        title: t('consumption.hourTip', { hour: String(x.hour).padStart(2, '0'), value: fmt(pick(x)), n: nf(x.requests) }),
-      })))
-    );
+    const now = new Date().getHours();
+    data = snap.report.hours.map((x) => {
+      const hour = t('consumption.hourAxis', { n: String(x.hour).padStart(2, '0') });
+      return {
+        title: hour, axis: hour, highlight: x.hour === now,
+        segments: [{ label: '', value: pick(x), shade: 0 }],
+        lines: x.requests ? [t('chart.requests', { n: nf(x.requests) })] : [],
+      };
+    });
   }
+
+  if (legend.length > 1) {
+    const el = document.createElement('div');
+    el.className = 'chart-legend';
+    for (const [label, shade] of legend) {
+      const item = document.createElement('span');
+      const sw = document.createElement('i');
+      sw.className = 'swatch';
+      sw.style.background = color;
+      sw.style.opacity = SHADES[shade];
+      item.append(sw, label);
+      el.appendChild(item);
+    }
+    s.appendChild(el);
+  }
+
+  const active = chartActive;
+  requestAnimationFrame(() => {
+    if (!host.isConnected) return;
+    barChart(host, data, {
+      color, format, active,
+      split: legend.length > 1,
+      label: t('chart.help', { label: `${t('consumption.title')}, ${t(`metric.${metric}`)}` }),
+      onActive: (i) => { chartActive = i; },
+    });
+  });
   return s;
 }
+
+/** Les modèles de la période, du plus présent au plus rare. */
+function modelRanks(daily) {
+  const sum = new Map();
+  for (const d of daily) for (const m of d.models) sum.set(m.label, (sum.get(m.label) || 0) + m.total);
+  const all = [...sum].sort((a, b) => b[1] - a[1]).map(([label]) => label);
+  // La dernière nuance va au reste — sauf s'il ne contient qu'un modèle :
+  // « Autres » pour un seul nom cacherait ce qu'on peut dire.
+  return { names: all.length <= SHADES.length ? all : all.slice(0, SHADES.length - 1) };
+}
+
+const shadeOf = (label, rank) => {
+  const i = rank.names.indexOf(label);
+  return i < 0 ? SHADES.length - 1 : i;
+};
+
+function daySegments(d, rank, total, part) {
+  const by = new Map();
+  for (const m of d.models) {
+    const label = rank.names.includes(m.label) ? m.label : t('chart.other');
+    by.set(label, (by.get(label) || 0) + (part(m) || 0));
+  }
+  const segments = [...by]
+    .map(([label, value]) => ({ label, value, shade: shadeOf(label, rank) }))
+    .sort((a, b) => a.shade - b.shade);
+  // La barre vaut le total du jour, toujours : ce que la ventilation
+  // n'explique pas se montre au lieu de raccourcir la barre.
+  const rest = total - segments.reduce((a, s) => a + s.value, 0);
+  if (rest > total * 0.005) segments.push({ label: t('chart.unattributed'), value: rest, shade: SHADES.length - 1 });
+  return segments;
+}
+
+const longDate = (iso) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Intl.DateTimeFormat(intl(), { weekday: 'short', day: 'numeric', month: 'long' }).format(new Date(y, m - 1, d));
+};
 
 function modelsCard() {
   const s = card('span-7', t('models.title'));
@@ -296,7 +420,7 @@ function modelsCard() {
     return `<tr>
       <td><div class="name-cell" title="${esc(PROVIDER_LABEL[m.provider] || m.provider)}">${providerMark(m.provider)}<span>${esc(m.label)}</span></div></td>
       <td class="num">${tokens(g.tokens.total)}</td>
-      <td class="num faint">${share < 0.1 ? '<0,1 %' : pct(share, share < 10 ? 1 : 0)}</td>
+      <td class="num faint">${share < 0.1 ? `&lt; ${pct(0.1, 1)}` : pct(share, share < 10 ? 1 : 0)}</td>
       <td class="num">${nf(g.requests)}</td>
       <td class="num c-cost">${g.costUnknown ? '—' : usd(g.costUSD)}</td>
       <td class="num c-carbon">${co2(g.carbon.gramsCO2e.mid)}</td>
@@ -316,7 +440,7 @@ function breakdownCard() {
   const s = card('span-5', t('breakdown.title'), esc(t('breakdown.aside')));
   const tok = snap.report.totals.tokens;
   const parts = [
-    { label: t('breakdown.cacheRead'), value: tok.cacheRead, color: 'var(--rule)' },
+    { label: t('breakdown.cacheRead'), value: tok.cacheRead, color: 'var(--ink-faint)' },
     { label: t('breakdown.cacheWrite'), value: tok.cacheWrite, color: 'var(--cost)' },
     { label: t('breakdown.input'), value: tok.input, color: 'var(--carbon)' },
     { label: t('breakdown.output'), value: tok.output, color: 'var(--tokens)' },
@@ -333,6 +457,71 @@ function breakdownCard() {
       without: `<strong class="num">${usd(snap.report.totals.costWithoutCacheUSD)}</strong>`,
       withCache: `<strong class="num">${usd(snap.report.totals.costUSD)}</strong>`,
     })}</div>`);
+  const sub = subagentsBlock();
+  if (sub) s.appendChild(sub);
+  return s;
+}
+
+/**
+ * La part des sous-agents dans l'usage de Claude Code. Ils travaillent hors
+ * de vue : sans cette ligne, leur consommation se confond avec la vôtre.
+ */
+function subagentsBlock() {
+  const a = snap.report.totals.subagents;
+  if (!a) return null;
+  const el = document.createElement('div');
+  el.className = 'subagents';
+  const some = a.tokens.total > 0;
+  const share = a.share * 100;
+  const cost = a.costUnknown && !a.costUSD ? '—' : usd(a.costUSD);
+  // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
+  el.innerHTML = `<div class="sens-head">${esc(t('breakdown.subagents'))}</div>${some
+    ? `<div class="sub-line"><span>${esc(t('breakdown.subagentsShare', { pct: pct(share, share < 10 ? 1 : 0) }))}</span></div>
+       <div class="track"><i style="width:${Math.min(100, Math.max(0.5, share))}%"></i></div>
+       <div class="faint num sub-detail">${esc(t('breakdown.subagentsDetail', { tokens: tokens(a.tokens.total), n: nf(a.requests), cost }))}</div>`
+    : `<div class="faint">${esc(t('breakdown.subagentsNone'))}</div>`}`;
+  return el;
+}
+
+/**
+ * Ce que l'abonnement rapporte : l'usage du mois aux tarifs API, rapporté au
+ * prix payé. Le mois en cours, comme le budget, et pour la même raison.
+ */
+function subscriptionCard() {
+  const subs = snap.subscriptions || [];
+  if (!subs.length) return null;
+  const month = new Date(subs[0].monthStart).toLocaleDateString(intl(), { month: 'long', year: 'numeric' });
+  const s = card('span-12', t('sub.title'), esc(month));
+
+  for (const x of subs) {
+    const product = x.family === 'openai' ? 'Codex' : 'Claude';
+    const date = x.breakEvenAt
+      ? new Date(x.breakEvenAt).toLocaleDateString(intl(), { day: 'numeric', month: 'long' }) : null;
+    const reached = x.ratio >= 1;
+    const verdict = reached ? (date ? t('sub.reached', { date }) : t('sub.reachedNoDate'))
+      : date && x.breakEvenAt < x.monthEnd ? t('sub.expected', { date })
+      : x.projectedUSD != null ? t('sub.notReached') : t('sub.notYet');
+    // Le seuil reste sur la piste : c'est lui qu'on cherche du regard.
+    const scale = Math.max(1.25, x.ratio * 1.05);
+
+    // eslint-disable-next-line no-unsanitized/method -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
+    s.insertAdjacentHTML('beforeend', `
+      <div class="subscription">
+        <div class="budget-line">
+          ${providerMark(x.family, 14)}<span class="pname">${esc(product)}</span>
+          <span class="v num c-cost">× ${nf(x.ratio, x.ratio < 10 ? 1 : 0)}</span>
+          <span class="faint">${esc(t('sub.equivalent', { amount: usd(x.apiEquivalentUSD) }))} ${esc(t('sub.price', { amount: usd(x.monthlyUSD) }))}</span>
+        </div>
+        <div class="budget-bar" role="img" aria-label="${esc(t('sub.aria', { product, ratio: nf(x.ratio, 1) }))}">
+          <div class="budget-fill" style="width:${(x.ratio / scale) * 100}%"></div>
+          <div class="budget-mark" style="left:${100 / scale}%" title="${esc(t('sub.breakEven', { amount: usd(x.monthlyUSD) }))}"></div>
+        </div>
+        <div class="note"><strong class="verdict">${esc(verdict)}.</strong>
+          ${x.projectedUSD != null ? esc(t('sub.projection', { amount: usd(x.projectedUSD), ratio: nf(x.projectedUSD / x.monthlyUSD, 1) })) : ''}
+          ${x.costIncomplete ? `<strong class="c-hot">${esc(t('budget.incomplete'))}</strong>` : ''}</div>
+      </div>`);
+  }
+  s.insertAdjacentHTML('beforeend', `<div class="note faint">${esc(t('sub.note'))}</div>`);
   return s;
 }
 
@@ -364,7 +553,7 @@ function carbonCard() {
 
   // eslint-disable-next-line no-unsanitized/method -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
   s.insertAdjacentHTML('beforeend', `
-    <div style="display:flex;justify-content:space-between;margin-top:5px;font-size:10.5px" class="faint num">
+    <div style="display:flex;justify-content:space-between;margin-top:5px;font-size:11px" class="faint num">
       <span>${co2(g.min)}</span><span>${esc(t('carbon.median', { amount: co2(g.mid) }))}</span><span>${co2(g.max)}</span></div>
     <div class="equivs">${snap.report.totals.equivalents.slice(0, 4).map((e) => `
       <div class="equiv"><div style="font-size:14px">${esc(e.icon)}</div>
@@ -592,6 +781,8 @@ function reconciliationCard() {
  * l'interaction soit finie.
  */
 let annexOpen = false;
+/** La barre dont l'infobulle est ouverte : le graphique est refait à chaque rendu. */
+let chartActive = null;
 let renderPending = false;
 
 /**
@@ -602,11 +793,9 @@ let renderPending = false;
  * suspendait alors les rafraîchissements pour de bon.
  */
 function interacting() {
-  const main = $('#main');
-  if (!main) return false;
-  if (main.querySelector('.calib-form')) return true;
+  if (document.querySelector('.calib-form')) return true;
   const a = document.activeElement;
-  return !!a && main.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);
+  return !!a && $('#main').contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName);
 }
 
 /**
@@ -628,35 +817,87 @@ function releaseRender() {
   if (renderPending) requestRender();
 }
 
+function markRange() {
+  for (const b of document.querySelectorAll('#range-seg button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.days === String(days)));
+  }
+}
+
 function render() {
   if (!snap) return;
   $('#updated').textContent = snap.staleError ? t('ui.stale') : ago(snap.generatedAt);
-  for (const b of document.querySelectorAll('#range-seg button')) {
-    const v = b.dataset.days === 'all' ? 'all' : Number(b.dataset.days);
-    b.setAttribute('aria-pressed', String(v === days));
-  }
+  markRange();
 
   // L'horizon est écrit noir sur blanc : une période longue qui semble vide
   // doit s'expliquer par la source, pas laisser croire à une perte de données.
   const h = snap.dataHorizon;
-  $('#horizon').textContent = h && h.from
+  const since = h && h.from
     ? t('ui.dataSince', { date: new Date(h.from).toLocaleDateString(intl()) })
     : '';
+  $('#horizon').textContent = since;
+  // Fenêtre étroite : le texte cède la place, l'information reste au survol.
+  $('#range-seg').title = since;
 
+  // Ce que l'on refait perd le focus et l'infobulle ; on les repose ensuite.
+  const focused = document.activeElement?.closest?.('[data-keep]')?.dataset.keep;
+  const active = chartActive;
+
+  renderUpdate();
   renderHero();
-  const main = $('#main');
-  main.replaceChildren();
+  chartActive = active;
+  renderCards();
 
+  if (focused) {
+    [...document.querySelectorAll('[data-keep]')].find((el) => el.dataset.keep === focused)?.focus({ preventScroll: true });
+  }
+}
+
+function renderCards() {
+  const main = $('#main');
   if (!snap.report.eventCount) {
-    main.innerHTML = `<div class="empty-state">
-      <h2>${esc(t('empty.title'))}</h2>
-      <p class="note">${esc(t('empty.body'))}</p></div>`;
+    const key = snap.loading ? 'loading' : 'empty';
+    main.innerHTML = `<div class="empty-state" role="status">
+      <h2>${esc(t(`${key}.title`))}</h2>
+      <p class="note">${esc(t(`${key}.body`))}</p></div>`;
     return;
   }
 
-  const cards = [budgetCard(), gaugesCard(), consumptionCard(), modelsCard(), breakdownCard(), projectsCard(),
-                 reconciliationCard(), sourcesCard(), carbonCard(), methodologyCard()];
-  for (const c of cards) if (c) main.appendChild(c);
+  const budget = budgetCard();
+  const subscription = subscriptionCard();
+  // Côte à côte quand les deux existent : ils parlent du même mois.
+  if (budget && subscription) for (const c of [budget, subscription]) c.classList.replace('span-12', 'span-6');
+  const projects = projectsCard();
+  const recon = reconciliationCard();
+  if (recon) projects.classList.add('tall');
+
+  const cards = [consumptionCard(), budget, subscription, modelsCard(), breakdownCard(), projects,
+                 recon, sourcesCard(), carbonCard(), methodologyCard()];
+  // D'un seul geste : vider puis remplir faisait remonter la page de qui
+  // lisait plus bas.
+  main.replaceChildren(...cards.filter(Boolean));
+}
+
+// ---------------------------------------------------------------------------
+// Nouvelle version
+// ---------------------------------------------------------------------------
+
+const DISMISSED = 'trace.update.dismissed';
+let dismissed = null;
+try { dismissed = window.localStorage.getItem(DISMISSED); } catch { /* stockage refusé : on ne retient rien */ }
+
+function renderUpdate() {
+  const el = $('#update');
+  const u = snap.update;
+  el.hidden = !u || u.version === dismissed;
+  if (el.hidden) return;
+  $('#update-text').textContent = t('update.available', { version: u.version });
+  el.title = u.notes || '';
+  $('#update-open').onclick = () => window.trace.openExternal(u.url);
+  $('#update-dismiss').onclick = () => {
+    dismissed = u.version;
+    try { window.localStorage.setItem(DISMISSED, u.version); } catch { /* idem */ }
+    el.hidden = true;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -708,6 +949,15 @@ async function openSettings() {
       <label for="budget">${esc(t('set.budget'))}</label>
       <div class="help">${esc(t('set.budgetHelp'))}</div>
       <div class="row2"><input type="number" id="budget" min="0" step="1" value="${cfg.budgetMonthlyUsd > 0 ? cfg.budgetMonthlyUsd : ''}" placeholder="—" /><span class="faint">${esc(t('set.budgetUnit'))}</span></div>
+    </div>
+    <div class="field">
+      <div class="pair">
+        <div><label for="sub-a">${esc(t('set.subAnthropic'))}</label>
+          <div class="row2"><input type="number" id="sub-a" min="0" step="1" value="${cfg.subscriptions?.anthropic > 0 ? cfg.subscriptions.anthropic : ''}" placeholder="—" /><span class="faint">${esc(t('set.budgetUnit'))}</span></div></div>
+        <div><label for="sub-o">${esc(t('set.subOpenai'))}</label>
+          <div class="row2"><input type="number" id="sub-o" min="0" step="1" value="${cfg.subscriptions?.openai > 0 ? cfg.subscriptions.openai : ''}" placeholder="—" /><span class="faint">${esc(t('set.budgetUnit'))}</span></div></div>
+      </div>
+      <div class="help" style="margin:7px 0 0">${esc(t('set.subHelp'))}</div>
     </div>
     <div class="field">
       <label for="grid">${esc(t('set.grid'))}</label>
@@ -778,6 +1028,7 @@ async function openSettings() {
 
   $('#save-settings').onclick = (e) =>
     withPending(e.currentTarget, t('ui.applying'), async () => {
+      const amount = (sel) => (Number($(sel).value) > 0 ? Number($(sel).value) : null);
       const thresholds = $('#alerts-th').value.split(',')
         .map((v) => Number(v.trim()))
         .filter((v) => Number.isFinite(v) && v > 0 && v <= 100)
@@ -789,8 +1040,9 @@ async function openSettings() {
           thresholds: thresholds.length ? thresholds : [80, 95],
           projection: $('#alerts-proj').checked,
         },
-        // Vide = pas de budget : `null` efface la clé plutôt que d'en poser une à zéro.
-        budgetMonthlyUsd: Number($('#budget').value) > 0 ? Number($('#budget').value) : null,
+        // Vide = rien de fixé : `null` efface la clé plutôt que d'en poser une à zéro.
+        budgetMonthlyUsd: amount('#budget'),
+        subscriptions: { anthropic: amount('#sub-a'), openai: amount('#sub-o') },
         locale: $('#lang').value,
         compactAfterDays: Math.max(0, Number($('#compact').value) || 0),
         checkUpdates: $('#updates').checked,
@@ -800,6 +1052,17 @@ async function openSettings() {
         refreshIntervalSec: Number($('#interval').value) || 60,
         launchAtLogin: $('#login').checked,
       });
+      // Changer de langue change tout l'écran, jusqu'aux libellés calculés
+      // par le cœur : on reprend le catalogue avant de repeindre. Et tout
+      // réglage peut changer un chiffre (budget, mix, abonnement) : on relit
+      // dans tous les cas, plutôt que d'attendre le prochain cycle.
+      if ((cfg.locale || 'auto') !== $('#lang').value) {
+        initI18n(await window.trace.getStrings());
+        applyStaticI18n();
+        document.documentElement.lang = lang();
+      }
+      if (await load()) requestRender();
+
       // Un raccourci refusé — déjà pris par une autre application, ou de
       // syntaxe invalide — partait auparavant dans un `console.warn` que
       // personne ne lit, laissant un raccourci silencieusement inopérant.
@@ -807,16 +1070,8 @@ async function openSettings() {
         const msg = $('#sc-msg');
         msg.textContent = t('set.shortcutRefused');
         msg.className = 'msg c-hot';
+        msg.scrollIntoView?.({ block: 'center' });
         return;
-      }
-      // Changer de langue change tout l'écran, jusqu'aux libellés calculés
-      // par le cœur : on reprend le catalogue et l'instantané avant de
-      // repeindre, sinon la moitié de la page resterait dans l'ancienne.
-      if ((cfg.locale || 'auto') !== $('#lang').value) {
-        initI18n(await window.trace.getStrings());
-        applyStaticI18n();
-        snap = await window.trace.getSnapshot({ days });
-        render();
       }
       $('#settings').close();
       toast(t('ui.settingsApplied'));
@@ -868,14 +1123,18 @@ $('#range-seg').onclick = async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   days = b.dataset.days === 'all' ? 'all' : Number(b.dataset.days);
-  snap = await window.trace.getSnapshot({ days });
-  render();
+  // Le bouton répond tout de suite ; les chiffres suivent.
+  markRange();
+  chartActive = null;
+  if (await load()) render();
 };
 $('#refresh').onclick = (e) =>
   withPending(e.currentTarget, null, async () => {
     const before = snap && snap.liveStatus ? snap.liveStatus.ageMs : null;
-    snap = await window.trace.refresh();
-    render();
+    // Dépassé par une demande plus récente, ce relevé n'est plus à l'écran :
+    // ce n'est pas à lui de dire où l'on en est.
+    if (!(await load(() => window.trace.refresh({ days })))) return;
+    requestRender();
 
     // Une action ne doit jamais rester sans réponse. Un report en cours
     // empêche le relevé : le dire, plutôt que de laisser croire à une panne.
@@ -891,25 +1150,72 @@ $('#refresh').onclick = (e) =>
     }
   });
 
-$('#export').onclick = (e) =>
-  withPending(e.currentTarget, null, async () => {
+// ---------------------------------------------------------------------------
+// Menu d'export
+// ---------------------------------------------------------------------------
+
+const EXPORTS = {
+  csv: async () => {
     const res = await window.trace.exportCsv({ days });
-    if (res.canceled) return;
     // `split(/[\\/]/)` : un chemin Windows sépare par des antislashs, et
     // `split('/')` rendait alors le chemin entier.
     if (res.ok) toast(t('toast.exported', { n: nf(res.rows), file: res.filePath.split(/[\\/]/).pop() }));
     else toast(t('toast.exportFailed', { error: res.error }), 'error');
-  });
-$('#export-report').onclick = (e) =>
-  withPending(e.currentTarget, null, async () => {
+  },
+  report: async () => {
     const res = await window.trace.exportReport({ days });
     if (res.ok) toast(t('toast.reportExported', { file: res.filePath }));
     else toast(t('toast.exportFailed', { error: res.error }), 'error');
-  });
+  },
+};
+
+const menu = $('#export-menu');
+const menuItems = () => [...menu.querySelectorAll('[role="menuitem"]')];
+
+function toggleMenu(open, focus = null) {
+  menu.hidden = !open;
+  $('#export').setAttribute('aria-expanded', String(open));
+  if (open && focus != null) menuItems().at(focus).focus();
+}
+
+$('#export').onclick = (e) => toggleMenu(menu.hidden, e.detail === 0 ? 0 : null);
+$('#export').onkeydown = (e) => {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  toggleMenu(true, e.key === 'ArrowDown' ? 0 : -1);
+};
+menu.onkeydown = (e) => {
+  const items = menuItems();
+  const i = items.indexOf(document.activeElement);
+  const to = { ArrowDown: (i + 1) % items.length, ArrowUp: (i - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[e.key];
+  if (to != null) {
+    e.preventDefault();
+    items[to].focus();
+  } else if (e.key === 'Tab') {
+    toggleMenu(false);
+  }
+};
+menu.onclick = (e) => {
+  const item = e.target.closest('[data-export]');
+  if (!item) return;
+  toggleMenu(false);
+  $('#export').focus();
+  withPending($('#export'), null, EXPORTS[item.dataset.export]);
+};
+document.addEventListener('pointerdown', (e) => {
+  if (!menu.hidden && !e.target.closest('.menu-wrap')) toggleMenu(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || menu.hidden) return;
+  toggleMenu(false);
+  $('#export').focus();
+});
+
 $('#settings-btn').onclick = openSettings;
 $('#close-settings').onclick = () => $('#settings').close();
 
-window.trace.onUpdate((payload) => { snap = payload; requestRender(); });
+window.trace.onUpdate(async () => { if (await load()) requestRender(); });
+
 // Un redimensionnement émet des dizaines d'événements par seconde ; chacun
 // déclenchait un rendu complet avec régénération de tous les SVG. On coalesce
 // sur une frame d'affichage : au plus un rendu par rafraîchissement écran.
@@ -919,7 +1225,7 @@ window.addEventListener('resize', () => {
   resizePending = true;
   requestAnimationFrame(() => {
     resizePending = false;
-    render();
+    requestRender();
   });
 });
 
@@ -932,7 +1238,6 @@ window.addEventListener('resize', () => {
   // « fr » sur une page anglaise produit des espaces insécables avant les
   // deux-points là où l'anglais n'en veut pas.
   document.documentElement.lang = lang();
-  snap = await window.trace.getSnapshot({ days });
-  render();
+  if (await load()) render();
   setInterval(() => { if (snap && !snap.staleError) $('#updated').textContent = ago(snap.generatedAt); }, 5000);
 })();

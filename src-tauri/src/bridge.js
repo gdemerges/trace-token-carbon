@@ -25,7 +25,7 @@
 
   window.trace = {
     getSnapshot: (options) => invoke('snapshot', { options: options ?? null }),
-    refresh: () => invoke('refresh'),
+    refresh: (options) => invoke('refresh', { options: options ?? null }),
     getConfig: () => invoke('config_get'),
     getStrings: () => invoke('strings'),
     setConfig: (patch) => invoke('config_set', { patch }),
@@ -33,6 +33,7 @@
     calibrate: (gaugeId, percent) => invoke('calibrate', { gaugeId, percent }),
     openDashboard: () => invoke('dashboard_open'),
     closePopover: () => invoke('popover_close'),
+    resizePopover: (height) => invoke('popover_resize', { height }),
     exportCsv: (options) => invoke('export_csv', { options: options ?? null }),
     exportReport: (options) => invoke('export_report', { options: options ?? null }),
     shortcutStatus: () => invoke('shortcut_status'),
@@ -42,7 +43,11 @@
       // `listen` rend une promesse de fonction de désabonnement, là où
       // Electron la rendait directement. On garde la signature synchrone
       // attendue par le renderer en refermant sur la promesse.
-      const pending = listen('trace:update', (e) => cb(e.payload));
+      //
+      // Le signal ne porte PAS l'instantané : chaque vue redemande le sien,
+      // pour SA période. En diffuser un seul ramenait le tableau de bord à
+      // trente jours sous un bouton « 7 j » toujours enfoncé.
+      const pending = listen('trace:update', () => cb());
       return () => pending.then((un) => un());
     },
   };

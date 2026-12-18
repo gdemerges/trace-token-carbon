@@ -185,7 +185,23 @@
     }
    ],
    "cacheSavingsUSD": 704.7415247,
-   "cacheHitRatio": 0.9835476229497934
+   "cacheHitRatio": 0.9835476229497934,
+   "subagents": {
+    "tokens": {
+     "input": 11719,
+     "output": 52587,
+     "cacheWrite": 161814,
+     "cacheWrite5m": 0,
+     "cacheWrite1h": 161814,
+     "cacheRead": 10374066,
+     "thinking": 14208,
+     "total": 10600186
+    },
+    "requests": 65,
+    "costUSD": 7.33,
+    "costUnknown": false,
+    "share": 0.05999999615101118
+   }
   },
   "trend": {
    "tokens": null,
@@ -1502,7 +1518,9 @@
      {
       "id": "codex",
       "label": "Codex",
-      "total": 2568804
+      "total": 2568804,
+      "costUSD": 0.6382725,
+      "gramsCO2e": 353.04954665327534
      }
     ]
    },
@@ -1562,7 +1580,9 @@
      {
       "id": "claude-sonnet-5",
       "label": "Claude Sonnet 5",
-      "total": 663052
+      "total": 663052,
+      "costUSD": 0.6126746000000001,
+      "gramsCO2e": 32.22187745043454
      }
     ]
    },
@@ -1622,7 +1642,9 @@
      {
       "id": "claude-opus-5",
       "label": "Claude Opus 5",
-      "total": 80061151
+      "total": 80061151,
+      "costUSD": 57.003712,
+      "gramsCO2e": 5116.678484103047
      }
     ]
    },
@@ -1646,17 +1668,23 @@
      {
       "id": "claude-opus-5",
       "label": "Claude Opus 5",
-      "total": 14557783
+      "total": 14557783,
+      "costUSD": 11.077069059102106,
+      "gramsCO2e": 1176.9600696742277
      },
      {
       "id": "claude-sonnet-5",
       "label": "Claude Sonnet 5",
-      "total": 1862650
+      "total": 1862650,
+      "costUSD": 1.41729703505929,
+      "gramsCO2e": 150.59055858839906
      },
      {
       "id": "codex",
       "label": "Codex",
-      "total": 785734
+      "total": 785734,
+      "costUSD": 0.5978678058386042,
+      "gramsCO2e": 63.5246138361459
      }
     ]
    },
@@ -1680,7 +1708,9 @@
      {
       "id": "claude-opus-5",
       "label": "Claude Opus 5",
-      "total": 52862374
+      "total": 52862374,
+      "costUSD": 37.856742,
+      "gramsCO2e": 3299.8610835287527
      }
     ]
    },
@@ -1704,7 +1734,9 @@
      {
       "id": "claude-opus-5",
       "label": "Claude Opus 5",
-      "total": 460772
+      "total": 460772,
+      "costUSD": 0.5610569999999999,
+      "gramsCO2e": 31.031707409769066
      }
     ]
    },
@@ -1746,7 +1778,9 @@
      {
       "id": "claude-opus-5",
       "label": "Claude Opus 5",
-      "total": 1321878
+      "total": 1321878,
+      "costUSD": 2.1171005,
+      "gramsCO2e": 120.88677273551409
      }
     ]
    },
@@ -1770,12 +1804,16 @@
      {
       "id": "claude-sonnet-5",
       "label": "Claude Sonnet 5",
-      "total": 17276326
+      "total": 17276326,
+      "costUSD": 8.231270376256008,
+      "gramsCO2e": 725.4801794118773
      },
      {
       "id": "claude-opus-5",
       "label": "Claude Opus 5",
-      "total": 4249254
+      "total": 4249254,
+      "costUSD": 2.024548423743992,
+      "gramsCO2e": 178.4377971500791
      }
     ]
    }
@@ -2246,7 +2284,11 @@
   "defaultRangeDays": 30,
   "retentionDays": 1095,
   "compactAfterDays": 90,
-  "modelOverrides": {}
+  "modelOverrides": {},
+  "subscriptions": {
+   "anthropic": 100,
+   "openai": null
+  }
  },
  "hasKeys": {
   "openai": false,
@@ -2749,5 +2791,20 @@
   "monthEnd": 1790805600000,
   "state": "ok"
  },
- "extra": {}
+ "extra": {},
+ "loading": false,
+ "update": null,
+ "subscriptions": [
+  {
+   "family": "anthropic",
+   "monthlyUSD": 100,
+   "apiEquivalentUSD": 122.13761129999999,
+   "ratio": 1.2213761129999998,
+   "breakEvenAt": 1790200000000,
+   "projectedUSD": 159.0652991471377,
+   "costIncomplete": false,
+   "monthStart": 1788213600000,
+   "monthEnd": 1790805600000
+  }
+ ]
 }

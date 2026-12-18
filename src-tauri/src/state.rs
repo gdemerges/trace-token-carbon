@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use trace_core::alerts::{self, Fired, Notification};
 use trace_core::core::{self, Snapshot, SnapshotOptions, State as CoreState};
 use trace_core::store::{self, Config};
+use trace_core::update::Update;
 
 pub struct AppState {
     inner: Mutex<CoreState>,
@@ -21,32 +22,58 @@ pub struct AppState {
     /// tout ce qui n'est pas une fenêtre de jauge vivante.
     budget_fired: Mutex<Fired>,
     shortcut_registered: AtomicBool,
+    /// Un seul rafraîchissement à la fois : le bouton et la boucle partiraient
+    /// sinon du même index pour s'écraser l'un l'autre.
+    refreshing: Mutex<()>,
+    /// Une seule modification des réglages à la fois, pour la même raison.
+    configuring: Mutex<()>,
+    /// La version plus récente trouvée, s'il y en a une.
+    update: Mutex<Option<Update>>,
+}
+
+/// Fixe la langue du cœur, « auto » suivant celle du système.
+fn apply_locale(setting: &str) {
+    use trace_core::i18n;
+    let system = sys_locale::get_locale();
+    i18n::set_locale(i18n::resolve_locale(Some(setting), system.as_deref()));
 }
 
 impl AppState {
-    /// Premier chargement : on se déclare propriétaire de l'index, puis on lit.
+    /// Premier chargement : on se déclare propriétaire de l'index, puis on
+    /// reprend ce qu'il contient. Les sources et le réseau attendent la boucle
+    /// de rafraîchissement : ici, on est sur le fil de l'interface.
     pub fn boot() -> Self {
         let config = store::load_config();
-        trace_core::i18n::set_locale(&config.locale);
+        apply_locale(&config.locale);
         store::claim_ownership(trace_core::util::now_ms());
         AppState {
-            inner: Mutex::new(core::refresh(config, true)),
+            inner: Mutex::new(core::load(config)),
             fired: Mutex::new(Fired::new()),
             budget_fired: Mutex::new(Fired::new()),
             shortcut_registered: AtomicBool::new(false),
+            refreshing: Mutex::new(()),
+            configuring: Mutex::new(()),
+            update: Mutex::new(None),
         }
     }
 
-    pub fn refresh(&self) {
-        let config = {
+    /// `force` : demande explicite, qui court-circuite la cadence réseau.
+    pub fn refresh(&self, force: bool) {
+        let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
+        // Une copie, et non l'original : si la collecte échouait en route,
+        // l'état en place resterait entier.
+        let (config, index) = {
             let Ok(s) = self.inner.lock() else { return };
-            s.config.clone()
+            (s.config.clone(), s.index.clone())
         };
         // On rafraîchit la marque de propriété à chaque cycle : c'est elle qui
         // dit aux autres processus que nous sommes toujours là.
         store::claim_ownership(trace_core::util::now_ms());
-        let next = core::refresh(config, true);
+        let mut next = core::refresh_from(index, config, true, force);
         if let Ok(mut s) = self.inner.lock() {
+            // Les réglages ont pu changer pendant la collecte, qui attend le
+            // réseau : ceux du moment l'emportent sur ceux du départ.
+            next.config = s.config.clone();
             *s = next;
         }
     }
@@ -87,6 +114,7 @@ impl AppState {
     /// qui changent, et le désérialiser directement remettrait tous les autres
     /// à leur défaut.
     pub fn patch_config(&self, mut patch: serde_json::Value) -> Result<Config, String> {
+        let _one = self.configuring.lock().unwrap_or_else(|e| e.into_inner());
         let current = self.config();
         // Une clé ne passe JAMAIS par ici : elle irait dans `config.json`.
         // La seule voie est `set_key`, qui l'envoie au trousseau.
@@ -101,7 +129,7 @@ impl AppState {
         // ferait disparaître de la mémoire jusqu'au redémarrage.
         next.carry_secrets_from(&current);
         store::save_config(&next).map_err(|e| e.to_string())?;
-        trace_core::i18n::set_locale(&next.locale);
+        apply_locale(&next.locale);
         if let Ok(mut s) = self.inner.lock() {
             s.config = next.clone();
         }
@@ -113,6 +141,7 @@ impl AppState {
     /// Un trousseau indisponible est une erreur remontée telle quelle :
     /// l'interface l'affiche, et la clé n'est écrite nulle part ailleurs.
     pub fn set_key(&self, provider: &str, value: Option<&str>) -> Result<(), String> {
+        let _one = self.configuring.lock().unwrap_or_else(|e| e.into_inner());
         trace_core::secrets::set(provider, value)?;
         let stored = trace_core::secrets::get(provider);
         if let Ok(mut s) = self.inner.lock() {
@@ -126,6 +155,7 @@ impl AppState {
     }
 
     pub fn calibrate(&self, gauge_id: &str, percent: f64) -> Result<(), String> {
+        let _one = self.configuring.lock().unwrap_or_else(|e| e.into_inner());
         let next = {
             let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             core::calibrate(&s, gauge_id, percent)?
@@ -163,6 +193,17 @@ impl AppState {
     pub fn report_markdown(&self, opts: &SnapshotOptions) -> String {
         let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         trace_core::report_md::carbon_report(&core::snapshot(&s, opts))
+    }
+
+    pub fn set_update(&self, found: Update) {
+        *self.update.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
+    }
+
+    pub fn update(&self) -> Option<Update> {
+        self.update
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn set_shortcut_registered(&self, ok: bool) {

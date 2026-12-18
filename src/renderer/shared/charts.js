@@ -15,57 +15,6 @@ const el = (tag, attrs = {}) => {
 };
 
 /**
- * ÉLÉMENT SIGNATURE — la bande d'enregistrement.
- *
- * Une trace continue, tirée bord à bord comme le papier qui défile sous le
- * stylet d'un enregistreur graphique : pas de cadre, pas de marge, pas d'axes.
- * Le repère vertical à droite marque l'instant présent, là où le stylet écrit.
- */
-export function traceStrip(container, series, opts = {}) {
-  const w = opts.width || container.clientWidth || 360;
-  // La hauteur vient du conteneur, pas d'un nombre écrit en dur côté JS :
-  // sinon CSS et JS dérivent en silence et le tracé déborde sur ce qui suit.
-  const h = opts.height || container.clientHeight || 56;
-  const values = series.map((d) => opts.value ? opts.value(d) : d.tokens.total);
-  const max = Math.max(1, ...values);
-
-  const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, width: '100%', height: '100%', preserveAspectRatio: 'none', role: 'img' });
-  svg.setAttribute('aria-label', opts.label || 'Consommation sur la période');
-
-  // Grille de fond : les lignes du papier millimétré.
-  for (let i = 1; i < 4; i++) {
-    svg.appendChild(el('line', { x1: 0, x2: w, y1: (h / 4) * i, y2: (h / 4) * i, stroke: 'var(--rule-soft)', 'stroke-width': 1 }));
-  }
-
-  // Marge basse plus généreuse que la haute : sur une série creuse la ligne
-  // reste presque tout du long au plancher, et elle ne doit pas se confondre
-  // avec le filet qui ferme la bande.
-  const padTop = 5;
-  const padBottom = 9;
-  const x = (i) => (values.length <= 1 ? w / 2 : (i / (values.length - 1)) * w);
-  const y = (v) => h - padBottom - (v / max) * (h - padTop - padBottom);
-
-  const pts = values.map((v, i) => [x(i), y(v)]);
-  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-
-  // Aire sous la courbe, très discrète : donne la masse sans voler la ligne.
-  const area = `${line} L${w},${h} L0,${h} Z`;
-  const color = opts.color || 'var(--tokens)';
-  svg.appendChild(el('path', { d: area, fill: color, opacity: 0.1 }));
-  svg.appendChild(el('path', { d: line, fill: 'none', stroke: color, 'stroke-width': 1.6, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' }));
-
-  // Le stylet : position courante.
-  const last = pts[pts.length - 1];
-  if (last) {
-    svg.appendChild(el('line', { x1: last[0], x2: last[0], y1: 0, y2: h, stroke: color, 'stroke-width': 1, opacity: 0.35 }));
-    svg.appendChild(el('circle', { cx: last[0], cy: last[1], r: 2.5, fill: color }));
-  }
-
-  container.replaceChildren(svg);
-  return svg;
-}
-
-/**
  * Jauge à segments, dans l'esprit d'un VU-mètre : le remplissage est discret
  * et gradué, jamais une barre lisse à coins arrondis. On lit un niveau, on ne
  * regarde pas un chargement.
@@ -81,7 +30,7 @@ export function gauge(container, percent, opts = {}) {
   const segW = (w - gap * (segments - 1)) / segments;
 
   const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, width: '100%', height: h, preserveAspectRatio: 'none', role: 'img' });
-  svg.setAttribute('aria-label', `${Math.round(percent || 0)} %`);
+  svg.setAttribute('aria-label', `${opts.label ? `${opts.label} : ` : ''}${Math.round(percent || 0)} %`);
 
   const filled = percent == null ? 0 : (percent / 100) * segments;
   // Au-delà de 85 % la teinte bascule : le dépassement se voit sans lire.
@@ -125,33 +74,182 @@ export function stackedBar(container, parts, opts = {}) {
   container.replaceChildren(svg);
 }
 
-/** Histogramme vertical (série journalière ou répartition horaire). */
-export function bars(container, data, opts = {}) {
-  const h = opts.height || container.clientHeight || 120;
-  const w = opts.width || container.clientWidth || 600;
-  const max = Math.max(1, ...data.map((d) => d.value));
-  // Au-delà de ~120 barres (un an de série journalière), l'écart entre barres
-  // mange toute la largeur : on le supprime plutôt que de rendre les barres
-  // plus fines qu'un pixel.
-  const gap = data.length > 120 ? 0 : data.length > 40 ? 1 : 2;
-  const bw = Math.max(0.7, (w - gap * (data.length - 1)) / data.length);
+/**
+ * Graduations « rondes » d'une échelle partant de zéro : 1, 2, 2,5 ou 5 fois
+ * une puissance de dix. Une échelle qui s'arrête au maximum exact donnerait
+ * « 137,4 M » en guise de repère, ce qui ne repère rien.
+ */
+export function niceTicks(max, count = 4) {
+  if (!(max > 0)) return [0, 1];
+  const raw = max / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((v) => v >= raw * 0.999);
+  const ticks = [];
+  for (let i = 0; i <= Math.ceil(max / step - 1e-9); i++) ticks.push(i * step);
+  return ticks;
+}
 
-  const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, width: '100%', height: '100%', preserveAspectRatio: 'none' });
-  data.forEach((d, i) => {
-    const bh = Math.max(d.value > 0 ? 1.5 : 0, (d.value / max) * (h - 2));
-    const rect = el('rect', {
-      x: i * (bw + gap),
-      y: h - bh,
-      width: bw,
-      height: bh,
-      rx: bw > 3 ? 1.5 : 0,
-      fill: d.color || opts.color || 'var(--tokens)',
-      opacity: d.highlight ? 1 : 0.82,
-    });
-    if (d.title) rect.appendChild(el('title')).textContent = d.title;
-    svg.appendChild(rect);
+/**
+ * Nuances d'une même teinte, du modèle le plus présent au plus rare.
+ *
+ * La TEINTE code la grandeur (ambre, sarcelle, bleu) et doit le rester : on
+ * ne distingue donc les modèles que par l'intensité. Au-delà de quatre, les
+ * nuances se confondraient — le reste se regroupe.
+ */
+export const SHADES = [1, 0.74, 0.52, 0.36, 0.24];
+
+/**
+ * Barres verticales, empilées, avec échelle et infobulle.
+ *
+ * `data` : [{ title, axis, lines, highlight, segments: [{ label, value, shade }] }].
+ * L'infobulle suit la souris ET les flèches du clavier. `opts.active` la
+ * rouvre après un rendu de fond, `opts.onActive` en signale les changements :
+ * le graphique ne survit pas au rendu, ce que l'on y lisait, si.
+ */
+export function barChart(container, data, opts) {
+  const w = container.clientWidth || 600;
+  const h = container.clientHeight || 200;
+  const format = opts.format;
+  const total = (d) => d.segments.reduce((a, s) => a + s.value, 0);
+  const ticks = niceTicks(Math.max(0, ...data.map(total)));
+  const top = ticks[ticks.length - 1];
+  // « 20 M » plutôt que « 20,0 M » : la décimale d'un repère rond n'apprend rien.
+  const labels = ticks.map((v) => (v === 0 ? '0' : format(v).replace(/[.,]0{1,2}(?!\d)/, '')));
+
+  const M = { top: 8, right: 4, bottom: 22, left: Math.max(...labels.map((l) => l.length)) * 6.8 + 10 };
+  const iw = Math.max(10, w - M.left - M.right);
+  const ih = Math.max(10, h - M.top - M.bottom);
+  const y = (v) => M.top + ih - (v / top) * ih;
+  const slot = iw / Math.max(1, data.length);
+  const gap = slot > 12 ? 3 : slot > 4 ? 1 : 0;
+  const bw = Math.max(0.7, slot - gap);
+
+  const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, width: '100%', height: '100%', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+
+  ticks.forEach((v, i) => {
+    svg.appendChild(el('line', { x1: M.left, x2: w - M.right, y1: y(v), y2: y(v), stroke: i ? 'var(--rule-soft)' : 'var(--rule)', 'stroke-width': 1 }));
+    svg.appendChild(el('text', { x: M.left - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'tick' })).textContent = labels[i];
   });
-  container.replaceChildren(svg);
+
+  // Autant de dates que la largeur en porte sans chevauchement, et toujours
+  // la dernière : c'est « aujourd'hui », le repère qu'on cherche.
+  const every = Math.max(1, Math.ceil(64 / slot));
+  data.forEach((d, i) => {
+    if ((data.length - 1 - i) % every) return;
+    const cx = M.left + slot * (i + 0.5);
+    const half = (d.axis.length * 6.8) / 2;
+    svg.appendChild(el('text', {
+      x: Math.min(w - half, Math.max(half, cx)), y: h - 5, 'text-anchor': 'middle', class: 'tick',
+    })).textContent = d.axis;
+  });
+
+  const cursor = svg.appendChild(el('rect', { y: M.top, width: slot, height: ih, fill: 'var(--ink)', opacity: 0 }));
+
+  data.forEach((d, i) => {
+    let base = 0;
+    const x = M.left + slot * i + gap / 2;
+    // Les nuances sont translucides : sans fond, la grille les traverserait.
+    if (total(d) > 0) svg.appendChild(el('rect', { x, y: y(total(d)), width: bw, height: M.top + ih - y(total(d)), fill: 'var(--panel)' }));
+    for (const s of d.segments) {
+      if (!(s.value > 0)) continue;
+      const y1 = y(base + s.value);
+      // Un jour presque nul garde un filet visible : zéro et peu ne se lisent
+      // pas pareil.
+      const height = Math.max(base === 0 ? 1.5 : 0.4, y(base) - y1 - (base > 0 && y(base) - y1 > 3 ? 1 : 0));
+      svg.appendChild(el('rect', {
+        class: 'bar-seg', x, y: Math.min(y1, y(base) - height), width: bw, height,
+        fill: opts.color, opacity: SHADES[s.shade] ?? 1,
+      }));
+      base += s.value;
+    }
+    if (d.highlight) {
+      svg.appendChild(el('rect', { x, y: M.top + ih + 1, width: bw, height: 2, fill: opts.color }));
+    }
+  });
+
+  const tip = document.createElement('div');
+  tip.className = 'tip';
+  tip.hidden = true;
+  const live = document.createElement('div');
+  live.className = 'sr-only';
+  live.setAttribute('aria-live', 'polite');
+
+  const line = (cls, label, value, shade) => {
+    const row = document.createElement('div');
+    row.className = cls;
+    if (shade != null) {
+      const sw = document.createElement('i');
+      sw.className = 'swatch';
+      sw.style.background = opts.color;
+      sw.style.opacity = SHADES[shade] ?? 1;
+      row.appendChild(sw);
+    }
+    const a = document.createElement('span');
+    a.textContent = label;
+    const b = document.createElement('span');
+    b.className = 'num';
+    b.textContent = value;
+    row.append(a, b);
+    return row;
+  };
+
+  let active = null;
+  const show = (i, announce = false) => {
+    if (i == null || !data[i]) {
+      active = null;
+      tip.hidden = true;
+      cursor.setAttribute('opacity', 0);
+      opts.onActive?.(null);
+      return;
+    }
+    if (i === active) return;
+    active = i;
+    const d = data[i];
+    const shown = d.segments.filter((s) => s.value > 0);
+    tip.replaceChildren(
+      line('tip-head', d.title, format(total(d))),
+      // Une seule part : le total la dit déjà, sauf s'il faut la nommer.
+      ...(opts.split ? shown.map((s) => line('tip-row', s.label, format(s.value), s.shade)) : []),
+      ...(d.lines || []).map((l) => line('tip-foot', l, '')),
+    );
+    tip.hidden = false;
+    const cx = M.left + slot * (i + 0.5);
+    const tw = tip.offsetWidth;
+    // À côté de la barre, jamais dessus ; on bascule à gauche au bord.
+    tip.style.left = `${Math.max(0, cx + slot / 2 + 8 + tw > w ? cx - slot / 2 - 8 - tw : cx + slot / 2 + 8)}px`;
+    cursor.setAttribute('x', M.left + slot * i);
+    cursor.setAttribute('opacity', 0.07);
+    if (announce) live.textContent = [...tip.children].map((c) => [...c.querySelectorAll('span')].map((x) => x.textContent).join(' ')).join(', ');
+    opts.onActive?.(i);
+  };
+
+  container.tabIndex = 0;
+  container.setAttribute('role', 'group');
+  container.setAttribute('aria-label', opts.label);
+  container.onpointermove = (e) => {
+    const px = e.clientX - container.getBoundingClientRect().left - M.left;
+    show(px < 0 || px >= iw ? null : Math.floor(px / slot));
+  };
+  container.onpointerleave = () => show(null);
+  container.onblur = () => show(null);
+  container.onkeydown = (e) => {
+    const last = data.length - 1;
+    const next = {
+      ArrowRight: active == null ? 0 : Math.min(last, active + 1),
+      ArrowLeft: active == null ? last : Math.max(0, active - 1),
+      Home: 0,
+      End: last,
+    }[e.key];
+    if (next != null) {
+      e.preventDefault();
+      show(next, true);
+    } else if (e.key === 'Escape' && active != null) {
+      show(null);
+    }
+  };
+
+  container.replaceChildren(svg, tip, live);
+  if (opts.active != null) show(opts.active);
 }
 
 /**

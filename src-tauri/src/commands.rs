@@ -43,18 +43,27 @@ fn to_value<T: serde::Serialize>(v: &T) -> Value {
     serde_json::to_value(v).unwrap_or(Value::Null)
 }
 
-#[tauri::command]
+// `async` sur tout ce qui lit des fichiers, le trousseau ou le réseau : une
+// commande ordinaire s'exécute sur le fil de l'interface, et un réseau qui
+// traîne y figeait les fenêtres jusqu'à l'expiration du délai.
+
+#[tauri::command(async)]
 pub fn snapshot(state: State<'_, AppState>, options: Option<Value>) -> Value {
-    to_value(&state.snapshot(&snapshot_options(options)))
+    let mut v = to_value(&state.snapshot(&snapshot_options(options)));
+    if let Some(o) = v.as_object_mut() {
+        o.insert("update".into(), to_value(&state.update()));
+    }
+    v
 }
 
-#[tauri::command]
-pub fn refresh(state: State<'_, AppState>) -> Value {
-    state.refresh();
-    to_value(&state.snapshot(&SnapshotOptions::default()))
+/// Le bouton ⟳ : relit tout, et rend l'instantané de la période affichée.
+#[tauri::command(async)]
+pub fn refresh(state: State<'_, AppState>, options: Option<Value>) -> Value {
+    state.refresh(true);
+    snapshot(state, options)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn config_get(state: State<'_, AppState>) -> Value {
     // Jamais de clé vers l'interface — elles ne sont d'ailleurs pas
     // sérialisées. Elle n'a besoin que de savoir qu'il y en a une, et si le
@@ -77,7 +86,7 @@ pub fn config_get(state: State<'_, AppState>) -> Value {
     v
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn config_set(app: AppHandle, state: State<'_, AppState>, mut patch: Value) -> Value {
     // Le raccourci d'abord : s'il est refusé, on ne l'enregistre pas — le
     // reste du correctif, lui, s'applique. Enregistrer une chaîne qu'on sait
@@ -95,8 +104,12 @@ pub fn config_set(app: AppHandle, state: State<'_, AppState>, mut patch: Value) 
         }
     }
 
+    let old_locale = state.config().locale;
     match state.patch_config(patch) {
         Ok(c) => {
+            if c.locale != old_locale {
+                crate::rebuild_tray_menu(&app);
+            }
             crate::apply_launch_at_login(&app, c.launch_at_login);
             let mut v = to_value(&c);
             // Absent quand rien n'a changé : l'interface ne teste que `false`.
@@ -151,13 +164,13 @@ fn sys_locale() -> Option<String> {
 ///
 /// Rend `{ ok, error }`, la forme qu'attend l'écran de réglages : un simple
 /// booléen n'y affichait qu'un « undefined » en cas d'échec.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn key_set(state: State<'_, AppState>, provider: String, value: Option<String>) -> Value {
     match state.set_key(&provider, value.as_deref()) {
         Ok(()) => {
             // La clé change ce que les sources peuvent lire : on relit tout de
             // suite plutôt que d'attendre le prochain cycle.
-            state.refresh();
+            state.refresh(true);
             json!({ "ok": true })
         }
         Err(e) => {
@@ -167,15 +180,15 @@ pub fn key_set(state: State<'_, AppState>, provider: String, value: Option<Strin
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn calibrate(state: State<'_, AppState>, gauge_id: String, percent: f64) -> Value {
     match state.calibrate(&gauge_id, percent) {
-        Ok(()) => to_value(&state.snapshot(&SnapshotOptions::default())),
-        Err(e) => json!({ "error": e }),
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => json!({ "ok": false, "error": e }),
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dashboard_open(app: AppHandle) {
     if let Some(win) = windows::popover(&app) {
         let _ = win.hide();
@@ -189,6 +202,14 @@ pub fn dashboard_open(app: AppHandle) {
 pub fn popover_close(app: AppHandle) {
     if let Some(win) = windows::popover(&app) {
         let _ = win.hide();
+    }
+}
+
+/// Ajuste la hauteur du popover à son contenu.
+#[tauri::command]
+pub fn popover_resize(app: AppHandle, height: f64) {
+    if let Some(win) = windows::popover(&app) {
+        windows::resize_popover(&win, height);
     }
 }
 
@@ -225,7 +246,7 @@ fn export_result(res: Result<Value, String>) -> Value {
 /// vérifiable : les deux fichiers partent ensemble. Rend la forme qu'attend
 /// l'interface — `{ ok, rows, filePath }` — et non le texte brut : rendre le
 /// CSV sans l'écrire laissait le bouton d'export muet.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_csv(state: State<'_, AppState>, options: Option<Value>) -> Value {
     export_result((|| {
         let (data, method) = state.export_csv(&snapshot_options(options));
@@ -241,7 +262,7 @@ pub fn export_csv(state: State<'_, AppState>, options: Option<Value>) -> Value {
 }
 
 /// Exporte le rapport carbone en Markdown.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_report(state: State<'_, AppState>, options: Option<Value>) -> Value {
     export_result((|| {
         let md = state.report_markdown(&snapshot_options(options));

@@ -23,10 +23,9 @@
 
   --ink: #e9e7e2;
   --ink-dim: #939aa6;
-  /* Mesuré à 3,06:1 sur le fond des panneaux, insuffisant pour du texte de
-     10 px. Relevé à ~4,6:1 : les métadonnées restent secondaires à l'œil mais
-     redeviennent lisibles. */
-  --ink-faint: #7b8492;
+  /* Au moins 4,5:1 sur les trois fonds, panneau surélevé compris : les
+     métadonnées restent secondaires à l'œil mais lisibles. */
+  --ink-faint: #8b94a2;
 
   /* Les trois grandeurs mesurées */
   --tokens: #ffb454;
@@ -60,7 +59,7 @@
 
     --ink: #12151a;
     --ink-dim: #4a515c;
-    --ink-faint: #656d79; /* 3,98:1 -> ~5,2:1 */
+    --ink-faint: #59616d;
 
     --tokens: #a04e00;
     --tokens-soft: rgba(160, 78, 0, 0.14);
@@ -93,9 +92,9 @@ body {
 
 /* Légende d'instrument : capitales étroites très espacées. */
 .legend {
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.13em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-faint);
 }
@@ -112,6 +111,15 @@ hr.rule { border: 0; border-top: 1px solid var(--rule-soft); margin: 0; }
    traînent derrière eux l'espace du jambage, ce qui faisait déborder le tracé
    du héros par-dessus la ligne de chiffres. */
 svg { display: block; }
+
+/* Pictogrammes d'action : un trait, la couleur du bouton. */
+.ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5;
+       stroke-linecap: round; stroke-linejoin: round; }
+
+.swatch { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 2px; }
+
+/* Lu par les lecteurs d'écran, absent de l'image. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 button {
   font-family: inherit;

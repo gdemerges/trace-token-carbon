@@ -22,14 +22,17 @@ const html = read('../src/renderer/dashboard/index.html').replace(/<script[\s\S]
 const INTL = { fr: 'fr-FR', en: 'en-US' };
 let generation = 0;
 
+const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+
 /** Monte le tableau de bord et rend le document une fois le premier rendu fini. */
-async function mount({ locale = 'fr', mutate = () => {} } = {}) {
+async function mount({ locale = 'fr', mutate = () => {}, trace = {} } = {}) {
   const snapshot = JSON.parse(read('./fixtures/snapshot.json'));
   mutate(snapshot);
 
   const dom = new JSDOM(html, { pretendToBeVisual: true, url: 'http://localhost/' });
   const { window } = dom;
   const errors = [];
+  let signal = () => {};
   window.addEventListener('error', (e) => errors.push(e.message));
 
   window.trace = {
@@ -40,7 +43,7 @@ async function mount({ locale = 'fr', mutate = () => {} } = {}) {
     }),
     getSnapshot: async () => snapshot,
     getConfig: async () => snapshot.config,
-    onUpdate: () => () => {},
+    onUpdate: (cb) => { signal = cb; return () => {}; },
     refresh: async () => snapshot,
     exportCsv: async () => ({ ok: true, rows: 1, filePath: 'C:\\x\\a.csv' }),
     exportReport: async () => ({ ok: true, filePath: 'C:\\x\\r.md' }),
@@ -48,6 +51,7 @@ async function mount({ locale = 'fr', mutate = () => {} } = {}) {
     setKey: async () => ({ ok: true }),
     openExternal: () => {},
     quit: () => {},
+    ...trace,
   };
 
   // Le module lit ces globaux à l'import : on les pose avant, et on les retire
@@ -59,29 +63,43 @@ async function mount({ locale = 'fr', mutate = () => {} } = {}) {
   }
   globalThis.document = window.document;
   globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
-  // `dashboard.js` rafraîchit « à l'instant » toutes les 5 s : une minuterie
-  // vivante tiendrait le processus de test ouvert indéfiniment.
+  // `dashboard.js` arme des minuteries longues (« à l'instant », messages,
+  // relance pendant la lecture) : laissées vivantes, elles tiendraient le
+  // processus ouvert ou se réveilleraient dans le test suivant, sans `document`.
   const realSetInterval = globalThis.setInterval;
-  globalThis.setInterval = (...args) => realSetInterval(...args).unref();
+  const realSetTimeout = globalThis.setTimeout;
+  const timers = [];
+  const track = (timer) => { timers.push(timer); return timer; };
+  globalThis.setInterval = (...args) => track(realSetInterval(...args));
+  globalThis.setTimeout = (cb, ms, ...args) => (ms >= 1000 ? track(realSetTimeout(cb, ms, ...args)) : realSetTimeout(cb, ms, ...args));
 
   // Une instance de module neuve par montage : `dashboard.js` garde son état.
   await import(`../src/renderer/dashboard/dashboard.js?mount=${++generation}`);
   for (let i = 0; i < 50 && !window.document.querySelector('#main').children.length; i++) {
     await new Promise((r) => setTimeout(r, 10));
   }
-  // Le graphique du héros se dessine dans une frame d'affichage : on la laisse
+  // Jauges et graphique se dessinent dans une frame d'affichage : on la laisse
   // passer AVANT de rendre les globaux, sinon elle s'exécute sans `document`.
   await new Promise((r) => setTimeout(r, 30));
 
   const restore = () => {
     globalThis.setInterval = realSetInterval;
+    globalThis.setTimeout = realSetTimeout;
+    for (const timer of timers) clearTimeout(timer);
     for (const n of names) {
       if (previous[n]) Object.defineProperty(globalThis, n, previous[n]);
       else delete globalThis[n];
     }
     window.close();
   };
-  return { document: window.document, errors, restore };
+  const $ = (sel) => window.document.querySelector(sel);
+  return {
+    document: window.document, window, errors, restore, $,
+    /** Ce que fait le cœur à chaque cycle : un signal, sans instantané. */
+    signal: async () => { await signal(); await settle(); },
+    click: async (sel) => { (typeof sel === 'string' ? $(sel) : sel).click(); await settle(); },
+    key: (el, key) => el.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })),
+  };
 }
 
 test('le tableau de bord se peint : héros, cartes, aucune exception', async () => {
@@ -89,8 +107,9 @@ test('le tableau de bord se peint : héros, cartes, aucune exception', async () 
   try {
     assert.equal(ui.errors.length, 0, ui.errors.join(' | '));
     assert.equal(ui.document.querySelectorAll('#figures .fig').length, 4);
-    assert.ok(ui.document.querySelector('#hero-strip svg'), 'le graphique du héros est dessiné');
-    const titles = [...ui.document.querySelectorAll('#main .card > h2')].map((h) => h.textContent);
+    assert.ok(ui.document.querySelectorAll('#gauges .win .bar svg').length >= 2, 'les jauges sont dans le héros');
+    assert.ok(ui.document.querySelector('.chart-host svg .bar-seg'), 'le graphique est dessiné');
+    const titles = [...ui.document.querySelectorAll('#main .card h2')].map((h) => h.textContent);
     assert.ok(titles.length >= 6, `cartes peintes : ${titles.join(', ')}`);
   } finally {
     ui.restore();
@@ -116,7 +135,7 @@ test('la carte de budget affiche dépense, plafond et projection', async () => {
 test('sans plafond fixé, aucune carte de budget', async () => {
   const ui = await mount({ mutate: (s) => (s.budget = null) });
   try {
-    assert.equal(ui.document.querySelector('.budget-bar'), null);
+    assert.equal(cardOf(ui, 'Budget mensuel'), undefined);
     assert.equal(ui.errors.length, 0, ui.errors.join(' | '));
   } finally {
     ui.restore();
@@ -159,7 +178,7 @@ test('le tableau de bord se peint aussi en anglais', async () => {
   const ui = await mount({ locale: 'en' });
   try {
     assert.equal(ui.errors.length, 0, ui.errors.join(' | '));
-    const titles = [...ui.document.querySelectorAll('#main .card > h2')].map((h) => h.textContent);
+    const titles = [...ui.document.querySelectorAll('#main .card h2')].map((h) => h.textContent);
     assert.ok(titles.some((t) => t.startsWith('Monthly budget')), titles.join(', '));
   } finally {
     ui.restore();
@@ -175,6 +194,294 @@ test('un nom de projet hostile reste inerte dans le DOM', async () => {
   try {
     assert.equal(ui.document.querySelector('#main img[src="x"]'), null, 'aucun <img> injecté');
     assert.ok(ui.document.body.textContent.includes('<img src=x onerror=alert(1)>'), 'affiché comme texte');
+  } finally {
+    ui.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Période
+// ---------------------------------------------------------------------------
+
+test('la période choisie survit au rafraîchissement de fond et au bouton Actualiser', async () => {
+  const asked = [];
+  const snapshot = JSON.parse(read('./fixtures/snapshot.json'));
+  const answer = (kind) => async (o) => { asked.push([kind, o?.days]); return snapshot; };
+  const ui = await mount({ trace: { getSnapshot: answer('lecture'), refresh: answer('relevé') } });
+  try {
+    await ui.click('[data-days="7"]');
+    await ui.signal();
+    await ui.click('#refresh');
+    assert.deepEqual(asked, [['lecture', 30], ['lecture', 7], ['lecture', 7], ['relevé', 7]]);
+    assert.equal(ui.$('[data-days="7"]').getAttribute('aria-pressed'), 'true');
+  } finally {
+    ui.restore();
+  }
+});
+
+test('une réponse lente ne recouvre pas la période demandée ensuite', async () => {
+  const base = JSON.parse(read('./fixtures/snapshot.json'));
+  const of = (requests) => { const s = structuredClone(base); s.report.totals.requests = requests; return s; };
+  const ui = await mount({
+    trace: {
+      getSnapshot: async ({ days }) => {
+        if (days === 'all') await settle(60);
+        return of(days === 'all' ? 999 : 7);
+      },
+    },
+  });
+  try {
+    ui.$('[data-days="all"]').click();
+    ui.$('[data-days="7"]').click();
+    await settle(100);
+    assert.match(ui.$('#figures').textContent, /7 requêtes/);
+    assert.doesNotMatch(ui.$('#figures').textContent, /999/);
+  } finally {
+    ui.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Jauges et calibrage
+// ---------------------------------------------------------------------------
+
+const unscaled = (s) => Object.assign(s.gauges[0], {
+  percent: null, limit: null, limitSource: null, calibratable: true, projection: null,
+});
+
+test('une jauge sans échelle ne dessine pas de barre et propose de la définir', async () => {
+  const ui = await mount({ mutate: unscaled });
+  try {
+    const row = ui.$('[data-gauge="anthropic-five_hour"]');
+    assert.equal(row.querySelector('.bar'), null, 'une barre vide se lirait 0 %');
+    assert.match(row.textContent, /consommés/);
+    assert.doesNotMatch(row.textContent, /%/);
+    assert.equal(row.querySelector('.calib').textContent, 'Définir l’échelle');
+  } finally {
+    ui.restore();
+  }
+});
+
+test('un calibrage réussi ferme le formulaire et relit la jauge', async () => {
+  const snapshot = JSON.parse(read('./fixtures/snapshot.json'));
+  unscaled(snapshot);
+  const calls = [];
+  const ui = await mount({
+    trace: {
+      getSnapshot: async () => structuredClone(snapshot),
+      calibrate: async (id, percent) => {
+        calls.push([id, percent]);
+        Object.assign(snapshot.gauges[0], { percent: 72, limitSource: 'user' });
+        return { ok: true };
+      },
+    },
+  });
+  try {
+    await ui.click('.calib');
+    const input = ui.$('.calib-form input');
+    input.value = '72';
+    // Un cycle passe pendant la saisie : elle doit y survivre.
+    await ui.signal();
+    assert.equal(ui.$('.calib-form input'), input, 'la saisie n’est pas effacée');
+
+    ui.$('.calib-form').dispatchEvent(new ui.window.Event('submit', { cancelable: true }));
+    await settle();
+    assert.deepEqual(calls, [['anthropic-five_hour', 72]]);
+    assert.equal(ui.$('.calib-form'), null, 'formulaire fermé');
+    assert.match(ui.$('[data-gauge="anthropic-five_hour"] .val').textContent, /72/);
+  } finally {
+    ui.restore();
+  }
+});
+
+test('un calibrage refusé garde le formulaire et dit pourquoi', async () => {
+  const ui = await mount({ mutate: unscaled, trace: { calibrate: async () => ({ ok: false, error: 'rien de mesuré' }) } });
+  try {
+    await ui.click('.calib');
+    ui.$('.calib-form input').value = '50';
+    ui.$('.calib-form').dispatchEvent(new ui.window.Event('submit', { cancelable: true }));
+    await settle();
+    assert.equal(ui.$('.calib-msg').textContent, 'rien de mesuré');
+  } finally {
+    ui.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Menu d'export
+// ---------------------------------------------------------------------------
+
+test('le menu d’export se parcourt au clavier et exporte la période affichée', async () => {
+  const exported = [];
+  const ui = await mount({
+    trace: { exportReport: async (o) => { exported.push(o); return { ok: true, filePath: '/x/r.md' }; } },
+  });
+  try {
+    const button = ui.$('#export');
+    const menu = ui.$('#export-menu');
+    button.focus();
+    ui.key(button, 'ArrowDown');
+    assert.equal(menu.hidden, false);
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(ui.document.activeElement.dataset.export, 'csv');
+
+    // Un rafraîchissement de fond ne ferme pas un menu ouvert.
+    await ui.signal();
+    assert.equal(menu.hidden, false);
+    assert.equal(ui.document.activeElement.dataset.export, 'csv');
+
+    ui.key(ui.document.activeElement, 'Escape');
+    assert.equal(menu.hidden, true);
+    assert.equal(ui.document.activeElement, button, 'le focus revient au bouton');
+
+    ui.key(button, 'ArrowUp');
+    assert.equal(ui.document.activeElement.dataset.export, 'report');
+    await ui.click(ui.document.activeElement);
+    assert.deepEqual(exported, [{ days: 30 }]);
+    assert.match(ui.$('#toast').textContent, /r\.md/);
+    assert.equal(button.disabled, false);
+  } finally {
+    ui.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Graphique
+// ---------------------------------------------------------------------------
+
+test('l’infobulle s’ouvre au clavier et survit à un rafraîchissement', async () => {
+  const ui = await mount();
+  try {
+    const host = ui.$('.chart-host');
+    host.focus();
+    ui.key(host, 'End');
+    const text = ui.$('.tip').textContent;
+    assert.equal(ui.$('.tip').hidden, false);
+    assert.ok(text.length > 0);
+
+    await ui.signal();
+    assert.notEqual(ui.$('.chart-host'), host, 'le graphique a bien été refait');
+    assert.equal(ui.$('.tip').hidden, false);
+    assert.equal(ui.$('.tip').textContent, text);
+    assert.equal(ui.document.activeElement, ui.$('.chart-host'));
+
+    ui.key(ui.$('.chart-host'), 'Escape');
+    assert.equal(ui.$('.tip').hidden, true);
+  } finally {
+    ui.restore();
+  }
+});
+
+test('les barres se ventilent par modèle, avec légende et échelle', async () => {
+  const ui = await mount();
+  try {
+    assert.ok(ui.document.querySelectorAll('.chart-legend span').length >= 2);
+    assert.ok(ui.document.querySelectorAll('.chart-host .tick').length >= 4);
+    const fills = new Set([...ui.document.querySelectorAll('.bar-seg')].map((r) => r.getAttribute('fill')));
+    assert.deepEqual([...fills], ['var(--tokens)'], 'une seule teinte : celle de la grandeur');
+    await ui.click('[data-keep="seg-cost"]');
+    assert.equal(ui.$('.bar-seg').getAttribute('fill'), 'var(--cost)');
+  } finally {
+    ui.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Abonnement, sous-agents, états
+// ---------------------------------------------------------------------------
+
+const cardOf = (ui, title) => [...ui.document.querySelectorAll('#main .card')]
+  .find((c) => c.querySelector('h2')?.textContent.startsWith(title));
+
+test('la carte d’abonnement donne le rapport, le seuil et la projection', async () => {
+  const ui = await mount();
+  try {
+    const card = cardOf(ui, 'Rentabilité');
+    assert.match(card.textContent, /× 1,2/);
+    assert.match(card.textContent, /pour \$100/);
+    assert.match(card.textContent, /Rentabilisé depuis le/);
+    assert.match(card.textContent, /Fin de mois au même rythme/);
+    assert.ok(card.querySelector('.budget-mark'));
+  } finally {
+    ui.restore();
+  }
+});
+
+test('un abonnement qui ne sera pas rentabilisé ne promet aucune date', async () => {
+  const ui = await mount({
+    mutate: (s) => Object.assign(s.subscriptions[0], { ratio: 0.2, apiEquivalentUSD: 20, breakEvenAt: null, projectedUSD: 40 }),
+  });
+  try {
+    const text = cardOf(ui, 'Rentabilité').textContent;
+    assert.match(text, /Pas rentabilisé ce mois-ci/);
+    assert.doesNotMatch(text, /Rentabilisé (depuis|vers)/);
+  } finally {
+    ui.restore();
+  }
+});
+
+test('sans abonnement réglé, aucune carte', async () => {
+  const ui = await mount({ mutate: (s) => (s.subscriptions = []) });
+  try {
+    assert.equal(cardOf(ui, 'Rentabilité'), undefined);
+  } finally {
+    ui.restore();
+  }
+});
+
+test('les réglages envoient les abonnements, et null quand le champ est vide', async () => {
+  let patch;
+  const ui = await mount({ trace: { setConfig: async (p) => { patch = p; return {}; } } });
+  try {
+    // jsdom ne connaît pas les dialogues modaux.
+    ui.$('#settings').showModal = () => {};
+    ui.$('#settings').close = () => {};
+    await ui.click('#settings-btn');
+    assert.equal(ui.$('#sub-a').value, '100');
+    ui.$('#sub-a').value = '';
+    ui.$('#sub-o').value = '20';
+    await ui.click('#save-settings');
+    assert.deepEqual(patch.subscriptions, { anthropic: null, openai: 20 });
+  } finally {
+    ui.restore();
+  }
+});
+
+test('la part des sous-agents se lit dans la nature des tokens', async () => {
+  const ui = await mount();
+  try {
+    const text = cardOf(ui, 'Nature des tokens').querySelector('.subagents').textContent;
+    assert.match(text, /6,0 % des tokens de Claude Code/);
+    assert.match(text, /65 requêtes/);
+  } finally {
+    ui.restore();
+  }
+});
+
+test('avant la première lecture, l’écran dit « lecture en cours »', async () => {
+  const ui = await mount({ mutate: (s) => { s.loading = true; s.gauges = []; s.report.eventCount = 0; } });
+  try {
+    assert.match(ui.$('#main').textContent, /Lecture en cours/);
+    assert.equal(ui.$('#figures').hidden, true, 'pas de zéros qui se liraient comme une mesure');
+  } finally {
+    ui.restore();
+  }
+});
+
+test('l’annonce de version s’affiche, s’ouvre et se masque', async () => {
+  const opened = [];
+  const ui = await mount({
+    mutate: (s) => (s.update = { version: '9.9.9', url: 'https://github.com/x', notes: null }),
+    trace: { openExternal: (u) => opened.push(u) },
+  });
+  try {
+    assert.equal(ui.$('#update').hidden, false);
+    assert.match(ui.$('#update-text').textContent, /9\.9\.9/);
+    await ui.click('#update-open');
+    assert.deepEqual(opened, ['https://github.com/x']);
+    await ui.click('#update-dismiss');
+    await ui.signal();
+    assert.equal(ui.$('#update').hidden, true, 'masquée pour de bon');
   } finally {
     ui.restore();
   }

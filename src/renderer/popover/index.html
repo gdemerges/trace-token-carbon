@@ -27,13 +27,17 @@
 
   header { display: flex; align-items: baseline; gap: 8px; padding: 11px var(--pad) 9px; }
   .wordmark { font-size: 11px; font-weight: 700; letter-spacing: 0.22em; }
-  header .status { margin-left: auto; font-size: 10px; }
+  header .status { margin-left: auto; font-size: 11px; }
 
   header { border-bottom: 1px solid var(--rule-soft); }
 
-  .body { flex: 1; overflow-y: auto; padding: 15px var(--pad) 0; }
-  .body::-webkit-scrollbar { width: 7px; }
-  .body::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 4px; }
+  /* La fenêtre prend la hauteur de son contenu (voir `fit`) ; le défilement
+     ne sert que s'il dépasse l'écran. Le contenu a son propre bloc : c'est
+     lui qu'on mesure, pas la zone qui l'étire. */
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .body { display: flow-root; padding: 15px var(--pad) 0; }
+  .scroll::-webkit-scrollbar { width: 7px; }
+  .scroll::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 4px; }
 
   .mark { flex: none; }
   /* Les logos sont peints à travers un masque : la silhouette vient du
@@ -47,38 +51,41 @@
   .block-head { display: flex; align-items: center; gap: 7px; padding-bottom: 7px;
                 margin-bottom: 9px; border-bottom: 1px solid var(--rule-soft); }
   .block-head .pname { font-size: 12px; font-weight: 600; letter-spacing: 0.01em; }
-  .block-head .origin { margin-left: auto; font-size: 10px; }
+  .block-head .origin { margin-left: auto; font-size: 11px; }
 
   .win { margin-bottom: 11px; }
   .win:last-child { margin-bottom: 0; }
   .win-top { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
-  .win-top .wname { font-size: 9.5px; font-weight: 600; letter-spacing: 0.11em;
-                    text-transform: uppercase; color: var(--ink-dim); }
+  .win-top .wname { font-size: 12px; color: var(--ink-dim); }
   .win-top .val { margin-left: auto; font-size: 13.5px; font-weight: 600; }
-  .win-meta { display: flex; gap: 6px; margin-top: 4px; font-size: 10px; }
+  /* Hauteur réservée : la barre se dessine une frame après la mesure de la
+     fenêtre, qui serait sinon trop courte d'autant. */
+  .win .bar { height: 8px; }
+  .win .bar svg { display: block; }
+  .win-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 4px; font-size: 11px; }
   .win-meta .right { margin-left: auto; }
   /* Dans le popover, la trajectoire est l'information qu'on vient chercher :
      elle prend la droite de la ligne, là où l'œil termine sa lecture. */
   .win-meta .proj { margin-left: auto; font-weight: 600; }
   .win-meta .proj::before { content: '↗ '; }
 
-  .live-warn { font-size: 10.5px; line-height: 1.45; padding: 8px 10px; margin-bottom: 14px;
+  .live-warn { font-size: 11px; line-height: 1.45; padding: 8px 10px; margin-bottom: 14px;
                background: var(--hot-soft); border-radius: 5px; }
   .triad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--rule-soft);
            border: 1px solid var(--rule-soft); border-radius: var(--r); overflow: hidden; margin: 16px 0 14px; }
   .triad > div { background: var(--panel); padding: 9px 10px 10px; }
   .triad .v { font-size: 15px; font-weight: 600; margin-top: 2px; }
-  .triad .x { font-size: 10px; margin-top: 1px; }
+  .triad .x { font-size: 11px; margin-top: 1px; font-family: var(--font-ui); white-space: nowrap; }
 
   footer { border-top: 1px solid var(--rule-soft); padding: 8px var(--pad); display: flex; align-items: center; gap: 8px; }
   .btn { padding: 6px 11px; border-radius: 5px; font-size: 11.5px; font-weight: 500; border: 1px solid var(--rule); }
   .btn:hover { background: var(--panel-hi); }
   .btn.primary { background: var(--tokens-soft); border-color: transparent; color: var(--tokens); }
   .btn.primary:hover { background: color-mix(in srgb, var(--tokens) 26%, transparent); }
-  kbd { font-family: var(--font-mono); font-size: 9.5px; color: var(--ink-faint); border: 1px solid var(--rule);
+  kbd { font-family: var(--font-mono); font-size: 11px; color: var(--ink-faint); border: 1px solid var(--rule);
         border-radius: 3px; padding: 1px 4px; }
   .grow { flex: 1; }
-  .btn.icon { padding: 5px 8px; line-height: 1; }
+  .btn.icon { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; }
   /* Quitter est destructif : discret par défaut, explicite au survol. */
   .btn.quit { color: var(--ink-faint); border-color: transparent; }
   .btn.quit:hover { color: var(--hot); border-color: var(--hot); background: var(--hot-soft); }
@@ -95,15 +102,15 @@
       <span class="legend" id="range-label"></span>
       <span class="status legend" id="status" data-i18n="ui.reading">lecture…</span>
     </header>
-    <div class="body" id="body"></div>
+    <div class="scroll"><div class="body" id="body"></div></div>
     <footer>
       <button class="btn primary" id="open-dash" data-i18n="ui.openDashboard">Ouvrir le tableau de bord</button>
       <button class="btn icon" id="refresh" title="Actualiser" aria-label="Actualiser"
-              data-i18n-title="ui.refresh" data-i18n-aria="ui.refresh">⟳</button>
+              data-i18n-title="ui.refresh" data-i18n-aria="ui.refresh"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9L13.5 5.7M13.5 2.5v3.2h-3.2"/></svg></button>
       <span class="grow"></span>
       <kbd id="shortcut-hint"></kbd>
       <button class="btn icon quit" id="quit" title="Quitter TRACE" aria-label="Quitter TRACE"
-              data-i18n-title="ui.quit" data-i18n-aria="ui.quit">⏻</button>
+              data-i18n-title="ui.quit" data-i18n-aria="ui.quit"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v5.5M4.7 4.2a5 5 0 1 0 6.6 0"/></svg></button>
     </footer>
   </div>
   <script type="module" src="./popover.js"></script>
