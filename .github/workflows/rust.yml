@@ -115,5 +115,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Le pendant de `cargo audit` : trois failles sont passées faute de lui.
+      - run: npm audit --audit-level=high
       - run: npm run lint
       - run: npm test
