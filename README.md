@@ -10,6 +10,11 @@ macOS · Windows · Linux — Rust and Tauri, packaged at **4.4 MB**.
 
 ## Getting started
 
+Installers and the `trace` command-line binary are attached to each
+[release](https://github.com/gdemerges/trace-token-carbon/releases). They are
+not notarized yet: see [Distribution](#distribution) for the first launch. To
+build from source:
+
 ```bash
 cargo run -p trace-app     # launch the app
 cargo run -p trace-cli     # the same numbers, in the terminal
@@ -56,6 +61,8 @@ The code layout is described under [Architecture](#architecture).
 | Export buttons (dashboard) | CSV data plus its methodology annex, or the carbon report in Markdown — written to your Downloads folder |
 | `trace --json` | Machine output, for a status bar or a script |
 | `trace --carbon` | Water, grid-mix sensitivity, uncertainty breakdown |
+| `trace --export-history=FILE` | Writes this computer's history to a file |
+| `trace --import-history=FILE` | Adds another computer's history ([details](#several-computers)) |
 | `trace --lang=en` | Forces the language (`fr`, `en`) |
 
 The shortcut, language, grid mix, monthly budget, refresh interval,
@@ -157,7 +164,7 @@ cache read as 0.05 to 0.083.
 their model sizes: parameters are wide-bound estimates, which propagate to
 the display. A single figure would suggest a measurement that doesn't exist.
 
-The grid mix is adjustable (France 56 g/kWh … world 480 g/kWh). The default
+The grid mix is adjustable (France 52 g/kWh … world 459 g/kWh). The default
 is the US average for closed models, since most inference capacity sits
 there; the local mix applies to a model run on your own machine.
 
@@ -173,7 +180,7 @@ in the `--json` output:
 - **the uncertainty breakdown**, lever by lever. Each lever is replayed
   alone, the others held at their midpoint, and the high/low bound ratio
   obtained measures what it contributes on its own. On a typical month of
-  Claude Code, grid mix (×4.6) and model size (×3.5) dominate, input and cache
+  Claude Code, grid mix (×4.6) and model size (×3.4) dominate, input and cache
   cost follows (×2.9), then batch size (×1.5), and PUE barely matters (×1.1) —
   the only assumption for which operators publish anything.
 
@@ -190,19 +197,20 @@ caveat.
 
 A `pinned` field distinguishes sources whose exact version and access date
 have been recorded **against the publication itself** from those that
-haven't been yet. An unpinned source remains usable inside the app — the
+haven't been yet. A page its publisher doesn't version is pinned by its access
+date alone. An unpinned source remains usable inside the app — the
 order of magnitude holds — but not in an audited deliverable, and its
 citation says so explicitly rather than pretending otherwise. Making up a
 version number to look tidy would be worse than an absent citation — it
 would pass review.
 
-Two tests enforce the discipline: one refuses any constant without a
-source, the other freezes the list of what remains unpinned, so that pinning
-one is a deliberate act and adding an unpinned one doesn't go unnoticed.
+Every source is pinned today, read on 2026-12-19. Two tests enforce the
+discipline: one refuses any constant without a source, the other fails as soon
+as an unpinned one appears.
 
 The table isn't confined to the code: the dashboard's **Methodology and
-sources** card displays it in full, preceded by the count of unpinned
-sources, and "Export" writes a second `…-methodology.csv` file next to the
+sources** card displays it in full, preceded by the unpinned sources if there
+are any, and "Export" writes a second `…-methodology.csv` file next to the
 data. A table of grams without the factors that produced it isn't
 verifiable.
 
@@ -424,7 +432,36 @@ were read. An entry covers only its own generation: a version the registry
 doesn't know keeps its provider and carbon profile but has **no price**, and
 the interface says so. Borrowing a neighbour's rate once overstated a month by
 77%. Long-prompt rates are applied request by request, when the log is read.
-Past usage is priced at today's rates.
+
+**A rate that changes doesn't rewrite the past.** Each request is priced at the
+rate in force when it was made: when a price moves, the old one goes to
+`FORMER_RATES` with the date it stopped applying. That table is empty today: no
+model in the registry has a published, dated price change. A custom rate in
+`config.json` (`modelOverrides`) can carry its own `former` list.
+
+The date the rates were read is shown under the model table. Past 60 days, the
+dashboard and the CLI warn that a price may have moved.
+
+## Several computers
+
+TRACE reads the logs of the computer it runs on, while limits cover the whole
+account. To see everything in one place, export one computer's history
+(settings, or `trace --export-history=FILE`), carry the file to the other, and
+import it there. There is no server and no sync: TRACE never sends the file, and
+you choose how it travels. It holds project names, models and hourly volumes; no
+code, no conversation, no session identifier.
+
+- **Importing again updates, it doesn't add up.** A newer export replaces the
+  previous one over the period it covers, and keeps what came before, which the
+  other computer may have purged since.
+- **A computer exports only what it measured itself**, and refuses its own file.
+- **Imported usage feeds no gauge.** It counts in totals, cost, carbon, budget
+  and subscription; a five-hour window can't be rebuilt from hourly records that
+  are days old. The live reading already covers the whole account.
+- **A doubtful file is refused whole**, rather than imported in part.
+
+The **By computer** card appears after the first import. Removing a computer, in
+the settings, removes everything it brought.
 
 ## Privacy
 
@@ -447,6 +484,9 @@ notification and a link.
 - **Exports** (CSV, methodology annex, carbon report) are written by the
   main process to your Downloads folder, with the time in the file name so a
   second export never overwrites the first. The renderer never picks a path.
+- **The history export** is the only file that carries your project names out of
+  the index, and only when you ask. It is written to Downloads by the app, or
+  where you say by the CLI, readable by your account alone.
 - **Launch at login** adds one entry to the system's startup list (registry
   `Run` key on Windows, LaunchAgent on macOS, autostart entry on Linux), only
   when the setting is on, and removes it when it's turned off.
@@ -501,6 +541,7 @@ crates/trace-core/src/
   models.rs      registry: pricing, context windows, estimated parameters
   ratelimits.rs  window reconstruction, calibration, saturation projection
   aggregate.rs   cost and carbon computed PER MODEL then summed, never on an average rate
+  history.rs     export and import of another computer's history
   provenance.rs  who measures what, and who wins when two sources overlap
   present.rs     what the menu bar displays — pure logic, hence testable
   store.rs       preferences (JSON) and the index (SQLite)
@@ -508,6 +549,7 @@ crates/trace-core/src/
 crates/trace-cli/  the `trace` binary
 src-tauri/src/     menu-bar icon, popover, dashboard, generated PNG icons
 src/renderer/      popover and dashboard — native HTML/CSS/JS, hand-written SVG
+                   (one module per dashboard card, in `dashboard/cards/`)
 src/i18n/          two JSON catalogs, embedded in the binary
 test/              renderer tests (`node --test`)
 ```
@@ -624,11 +666,13 @@ the same line as a teal CO₂e value would become ambiguous.
 one more — every added entitlement widens what the app can do once
 compromised.
 
-Without **notarization**, the DMG is rejected by Gatekeeper on any machine
-other than the one that built it. The workflow enables it; it only triggers
-if signing happened, so a local build without a certificate remains
-possible. Secrets expected by `.github/workflows/release-tauri.yml`,
-triggered on a `v*` tag:
+Without **notarization**, Gatekeeper blocks the app on first launch: allow it in
+System Settings → Privacy & Security → *Open Anyway*. Windows SmartScreen asks
+the same way. The workflow notarizes as soon as a certificate is configured;
+until then the macOS app carries an ad hoc signature. Pushing a `v*` tag runs
+`.github/workflows/release-tauri.yml`, which attaches the installers and the
+four CLI archives to a **draft** release, to be published by hand. Secrets it
+expects:
 
 | Secret | Role |
 |---|---|

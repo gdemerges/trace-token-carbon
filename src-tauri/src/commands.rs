@@ -1,12 +1,11 @@
-//! La surface IPC, reprise une pour une de `src/main/preload.js`.
+//! La surface IPC : tout ce que l'interface peut demander, et rien d'autre.
 //!
-//! L'instantané est désormais RÉEL : il vient de `trace_core`, qui lit les
-//! journaux de la machine, résout les modèles, chiffre le coût et l'empreinte
-//! et reconstruit les fenêtres de limitation. La fixture de développement a
-//! disparu avec elle.
+//! Une commande n'existe pour le renderer que si elle est enregistrée dans
+//! `lib.rs` et exposée par `bridge.js`. Les calculs vivent dans `trace_core` ;
+//! ce module ne fait que traduire les arguments et les retours.
 //!
-//! Une commande qui échoue le dit au journal et à l'interface, plutôt que de
-//! rendre une valeur plausible.
+//! Une commande qui échoue le dit à l'interface, plutôt que de rendre une
+//! valeur plausible.
 
 use crate::state::AppState;
 use crate::windows;
