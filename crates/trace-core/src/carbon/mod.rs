@@ -1,11 +1,11 @@
 //! Estimateur d'empreinte d'inférence LLM.
 //!
 //! Méthodologie EcoLogits, étendue par TRACE pour prendre en compte les tokens
-//! d'entrée et de cache (voir [`factors::TOKEN_ENERGY_WEIGHTS`]).
+//! d'entrée et de cache (voir [`factors::PromptCost`]).
 //!
 //! Tout est calculé DEUX fois, sur la borne basse et la borne haute des
-//! paramètres estimés et des poids énergétiques : la sortie est une
-//! fourchette, jamais un point. C'est le seul parti honnête — les paramètres
+//! paramètres estimés, de la taille des lots et du coût des tokens d'entrée : la
+//! sortie est une fourchette, jamais un point. C'est le seul parti honnête — les paramètres
 //! des modèles fermés ne sont pas publics.
 
 pub mod factors;
@@ -14,8 +14,8 @@ pub mod sources;
 use crate::models::{Model, ParamProfile, Range};
 use crate::util::Tokens;
 use factors::{
-    grid, pin_range, provider_infra, Ecologits as E, TokenWeights, Water, DEFAULT_GRID_CLOUD,
-    GRID_SENSITIVITY, TOKEN_ENERGY_WEIGHTS,
+    grid, pin_range, provider_infra, BoundPromptCost, Ecologits as E, Hardware, PromptCost,
+    Sequential, Water, DEFAULT_GRID_CLOUD, GRID_SENSITIVITY, PROMPT_COST,
 };
 use serde::Serialize;
 
@@ -27,7 +27,9 @@ pub struct Options {
     /// Un PUE forcé écrase la fourchette du fournisseur : c'est un choix
     /// explicite, on ne le noie pas dans une plage.
     pub pue: Option<f64>,
-    pub weights: Option<TokenWeights>,
+    pub prompt: Option<PromptCost>,
+    /// Nombre de requêtes servies ensemble. Sans effet sur un modèle local.
+    pub batch: Option<Range>,
     pub params: Option<ParamProfile>,
 }
 
@@ -36,61 +38,108 @@ struct Bound {
     /// Énergie INFORMATIQUE, hors PUE : c'est à elle que se rapporte le WUE
     /// annoncé par les exploitants, et non à l'énergie au compteur.
     it_energy_wh: f64,
-    latency_s: f64,
+    embodied_g: f64,
     gpu_count: f64,
 }
 
-/// Énergie et durée d'une génération, pour un jeu d'hypothèses donné.
+/// Ce qu'un token consomme : l'énergie des GPU, et le temps de GPU qu'il
+/// occupe — la clé de répartition du reste du serveur et de la fabrication.
+struct TokenCost {
+    gpu_wh: f64,
+    gpu_s: f64,
+}
+
+/// Nombre de GPU mobilisés : une puissance de deux au sein d'un serveur, des
+/// serveurs entiers au-delà.
+fn batched_gpu_count(needed: f64, per_server: f64) -> f64 {
+    if needed <= per_server {
+        needed.log2().ceil().exp2().min(per_server)
+    } else {
+        per_server * (needed / per_server).ceil()
+    }
+}
+
+/// Un token généré. `batch` absent : une requête à la fois, machine locale.
+fn decode_cost(active_params_b: f64, gpu_count: f64, batch: Option<f64>) -> TokenCost {
+    match batch {
+        // La régression rend l'énergie d'UN GPU, déjà ramenée à une requête du
+        // lot ; la latence, elle, est celle du lot entier et se partage.
+        Some(b) => TokenCost {
+            gpu_wh: gpu_count
+                * (E::GPU_ENERGY_ALPHA * (E::GPU_ENERGY_BETA * b).exp() * active_params_b
+                    + E::GPU_ENERGY_GAMMA),
+            gpu_s: gpu_count
+                * (E::LATENCY_ALPHA * active_params_b + E::LATENCY_BETA * b + E::LATENCY_GAMMA)
+                / b,
+        },
+        // Ici la régression rend DÉJÀ l'énergie de l'ensemble des GPU : ne pas
+        // la remultiplier par `gpu_count`.
+        None => TokenCost {
+            gpu_wh: Sequential::GPU_ENERGY_ALPHA * active_params_b + Sequential::GPU_ENERGY_BETA,
+            gpu_s: gpu_count
+                * (Sequential::LATENCY_ALPHA * active_params_b + Sequential::LATENCY_BETA),
+        },
+    }
+}
+
+/// Un token d'entrée, par bilan de FLOPs. Le nombre de GPU n'intervient pas :
+/// répartir le même calcul sur deux fois plus de GPU prend deux fois moins de
+/// temps.
+fn prefill_cost(active_params_b: f64, mfu: f64, hw: &Hardware) -> TokenCost {
+    let gpu_s = 2.0 * active_params_b * 1e9 / (hw.gpu_peak_flops * mfu);
+    TokenCost {
+        gpu_wh: gpu_s * hw.gpu_power_w / 3600.0,
+        gpu_s,
+    }
+}
+
+/// Énergie et fabrication d'un volume de tokens, pour un jeu d'hypothèses.
 fn compute_bound(
     t: &Tokens,
     total_params_b: f64,
     active_params_b: f64,
-    w: factors::BoundWeights,
+    prompt: BoundPromptCost,
     pue: f64,
-    gpu_memory_gb: f64,
+    batch: Option<f64>,
 ) -> Bound {
+    let hw = if batch.is_some() {
+        E::HARDWARE
+    } else {
+        Sequential::HARDWARE
+    };
     // Nombre de GPU nécessaires pour héberger les poids quantifiés.
-    let required_memory_gb = (total_params_b * E::MODEL_QUANTIZATION_BITS) / 8.0;
-    let gpu_count = (required_memory_gb / gpu_memory_gb).ceil().max(1.0);
+    let required_gb = hw.memory_overhead * total_params_b * hw.quantization_bits / 8.0;
+    let needed = (required_gb / hw.gpu_memory_gb).ceil().max(1.0);
+    let gpu_count = if batch.is_some() {
+        batched_gpu_count(needed, hw.server_gpu_count)
+    } else {
+        needed
+    };
 
-    // Un « token de sortie équivalent » : chaque classe convertie en son
-    // équivalent-décodage par les poids énergétiques.
-    let equivalent_output_tokens = t.output as f64 * w.output
-        + t.input as f64 * w.input
-        + t.cache_write as f64 * w.cache_write
-        + t.cache_read as f64 * w.cache_read;
+    let decode = decode_cost(active_params_b, gpu_count, batch);
+    let prefill = prefill_cost(active_params_b, prompt.mfu, &hw);
 
-    // Énergie GPU, linéaire en paramètres actifs. Cette corrélation rend DÉJÀ
-    // l'énergie de l'ensemble des GPU servant le modèle : ne pas la
-    // remultiplier par `gpu_count`. Vérification physique : à 70 Md de
-    // paramètres actifs elle donne 7,7 mWh/token, soit ~28 J, ce qui
-    // correspond bien à deux A100 à 400 W débitant ~30 tokens/s.
-    let gpu_energy_per_token_wh = E::GPU_ENERGY_ALPHA * active_params_b + E::GPU_ENERGY_BETA;
-    let gpu_energy_wh = equivalent_output_tokens * gpu_energy_per_token_wh;
-
-    // La latence sert à amortir le reste du serveur et la fabrication.
-    let latency_per_token_s = E::GPU_LATENCY_ALPHA * active_params_b + E::GPU_LATENCY_BETA;
-    let latency_s = equivalent_output_tokens * latency_per_token_s;
+    let output = t.output as f64;
+    // Écriture et lecture de cache, converties en tokens d'entrée.
+    let input = t.input as f64
+        + t.cache_write as f64 * prompt.cache_write
+        + t.cache_read as f64 * prompt.cache_read;
+    let gpu_energy_wh = output * decode.gpu_wh + input * prefill.gpu_wh;
+    let gpu_s = output * decode.gpu_s + input * prefill.gpu_s;
 
     // Le reste du serveur (CPU, RAM, réseau, alimentation) au prorata des GPU.
-    let server_energy_wh =
-        (latency_s / 3600.0) * E::SERVER_POWER_W * (gpu_count / E::SERVER_GPU_COUNT);
+    let server_energy_wh = gpu_s / 3600.0 * hw.server_power_w / hw.server_gpu_count;
+    // Fabrication, amortie sur le temps d'occupation.
+    let embodied_kg_per_gpu = hw.server_embodied_kg / hw.server_gpu_count + hw.gpu_embodied_kg;
 
     // Le PUE couvre le refroidissement et les pertes de distribution.
     let it_energy_wh = gpu_energy_wh + server_energy_wh;
     Bound {
         energy_wh: pue * it_energy_wh,
         it_energy_wh,
-        latency_s,
+        embodied_g: embodied_kg_per_gpu * 1000.0 * gpu_s / hw.lifespan_s,
         gpu_count,
     }
-}
-
-/// Impact de fabrication du matériel, amorti sur le temps d'occupation.
-fn embodied_grams_co2e(latency_s: f64, gpu_count: f64) -> f64 {
-    let server_share_kg = E::SERVER_EMBODIED_GWP_KG * (gpu_count / E::SERVER_GPU_COUNT);
-    let gpu_share_kg = E::GPU_EMBODIED_GWP_KG * gpu_count;
-    (server_share_kg + gpu_share_kg) * (latency_s / E::HARDWARE_LIFESPAN_S) * 1000.0
 }
 
 /// Milieu géométrique, arithmétique si une borne est nulle. Plus fidèle que
@@ -135,7 +184,6 @@ pub fn estimate(tokens: &Tokens, model: &Model, opts: &Options) -> Estimate {
 
     let pue_low = opts.pue.unwrap_or(infra.pue.min);
     let pue_high = opts.pue.unwrap_or(infra.pue.max);
-    let gpu_memory_gb = infra.gpu_memory_gb.unwrap_or(E::GPU_MEMORY_GB);
 
     let grid_key = opts
         .grid_key
@@ -149,29 +197,29 @@ pub fn estimate(tokens: &Tokens, model: &Model, opts: &Options) -> Estimate {
         .map(|g| g.label)
         .unwrap_or_else(|| "Personnalisé".to_string());
 
-    let w = opts.weights.unwrap_or(TOKEN_ENERGY_WEIGHTS);
+    let prompt = opts.prompt.unwrap_or(PROMPT_COST);
+    let batch = (!infra.sequential).then(|| opts.batch.unwrap_or(E::BATCH_SIZE));
     let p = opts.params.clone().unwrap_or_else(|| model.params.clone());
 
+    // Un grand lot se partage mieux : c'est lui qui donne la borne basse.
     let low = compute_bound(
         tokens,
         p.total.min,
         p.active.min,
-        w.low(),
+        prompt.low(),
         pue_low,
-        gpu_memory_gb,
+        batch.map(|b| b.max),
     );
     let high = compute_bound(
         tokens,
         p.total.max,
         p.active.max,
-        w.high(),
+        prompt.high(),
         pue_high,
-        gpu_memory_gb,
+        batch.map(|b| b.min),
     );
 
-    let to_grams = |b: &Bound| {
-        (b.energy_wh / 1000.0) * grid_intensity + embodied_grams_co2e(b.latency_s, b.gpu_count)
-    };
+    let to_grams = |b: &Bound| (b.energy_wh / 1000.0) * grid_intensity + b.embodied_g;
 
     // L'eau de refroidissement se rapporte à l'énergie informatique — c'est la
     // définition du WUE — la production d'électricité à l'énergie au compteur.
@@ -186,8 +234,6 @@ pub fn estimate(tokens: &Tokens, model: &Model, opts: &Options) -> Estimate {
     let w_min = to_water(&low, infra.wue_l.min, Water::OFFSITE_L_PER_KWH.min);
     let w_max = to_water(&high, infra.wue_l.max, Water::OFFSITE_L_PER_KWH.max);
 
-    let mid_latency = (low.latency_s + high.latency_s) / 2.0;
-    let mid_gpu = (low.gpu_count + high.gpu_count) / 2.0;
     let mid_energy = mid(e_min, e_max);
 
     Estimate {
@@ -207,7 +253,7 @@ pub fn estimate(tokens: &Tokens, model: &Model, opts: &Options) -> Estimate {
             mid: mid(w_min, w_max),
         },
         usage_g: (mid_energy / 1000.0) * grid_intensity,
-        embodied_g: embodied_grams_co2e(mid_latency, mid_gpu),
+        embodied_g: mid(low.embodied_g, high.embodied_g),
         gpu_count: high.gpu_count,
         grid_intensity,
         grid_key,
@@ -370,64 +416,42 @@ fn pinned_params(p: &ParamProfile) -> ParamProfile {
 /// ne sont pas des intervalles de confiance et les leviers ne se composent pas
 /// linéairement. C'est une analyse de sensibilité, et elle se lit comme telle.
 pub fn uncertainty(pairs: &[Pair], opts: &Options) -> Vec<Lever> {
-    let pinned_weights = TOKEN_ENERGY_WEIGHTS.pinned();
-    let all_pinned = |extra: Options| Options {
-        weights: Some(pinned_weights),
-        ..extra
+    // Toutes les hypothèses figées ; chaque levier en libère une.
+    let frozen = |m: &Model| Options {
+        prompt: Some(PROMPT_COST.pinned()),
+        batch: Some(pin_range(E::BATCH_SIZE)),
+        params: Some(pinned_params(&m.params)),
+        pue: Some(
+            opts.pue
+                .unwrap_or_else(|| pin_range(provider_infra(&m.provider).pue).mid),
+        ),
+        ..opts.clone()
     };
-
-    // Taille des modèles : seuls les paramètres varient.
-    let size = total_for(pairs, &all_pinned(opts.clone())).grams_co2e;
-
-    // Pondération des classes de token : seuls les poids varient.
-    let weights = {
+    let replay = |vary: &dyn Fn(Options) -> Options| -> Range {
         let all: Vec<Estimate> = pairs
             .iter()
-            .map(|p| {
-                let o = Options {
-                    params: Some(pinned_params(&p.model.params)),
-                    ..opts.clone()
-                };
-                estimate(&p.tokens, p.model, &o)
-            })
+            .map(|p| estimate(&p.tokens, p.model, &vary(frozen(p.model))))
             .collect();
         sum(&all).grams_co2e
     };
 
-    // Infrastructure : seul le PUE varie, entre les bornes du fournisseur.
-    let infra_bound = |high: bool| -> f64 {
-        let all: Vec<Estimate> = pairs
-            .iter()
-            .map(|p| {
-                let pue = provider_infra(&p.model.provider).pue;
-                let o = all_pinned(Options {
-                    params: Some(pinned_params(&p.model.params)),
-                    pue: Some(if high { pue.max } else { pue.min }),
-                    ..opts.clone()
-                });
-                estimate(&p.tokens, p.model, &o)
-            })
-            .collect();
-        sum(&all).grams_co2e.mid
-    };
+    let size = replay(&|o| Options { params: None, ..o });
+    let prompt = replay(&|o| Options { prompt: None, ..o });
+    let batch = replay(&|o| Options { batch: None, ..o });
+    // Le PUE varie entre les bornes du fournisseur, même si l'utilisateur en a
+    // forcé un : c'est l'amplitude de l'hypothèse qu'on mesure.
+    let infra = replay(&|o| Options { pue: None, ..o });
 
     // Mix électrique : amplitude sur les mix de l'analyse de sensibilité.
     let grid_mids: Vec<f64> = GRID_SENSITIVITY
         .iter()
         .map(|key| {
-            let all: Vec<Estimate> = pairs
-                .iter()
-                .map(|p| {
-                    let o = all_pinned(Options {
-                        params: Some(pinned_params(&p.model.params)),
-                        grid_key: Some((*key).to_string()),
-                        grid_intensity: None,
-                        ..opts.clone()
-                    });
-                    estimate(&p.tokens, p.model, &o)
-                })
-                .collect();
-            sum(&all).grams_co2e.mid
+            replay(&|o| Options {
+                grid_key: Some((*key).to_string()),
+                grid_intensity: None,
+                ..o
+            })
+            .mid
         })
         .collect();
 
@@ -438,11 +462,13 @@ pub fn uncertainty(pairs: &[Pair], opts: &Options) -> Vec<Lever> {
     let mut levers: Vec<Lever> = [
         ("model", "Taille des modèles", spread(size.min, size.max),
          "Nombre de paramètres totaux et actifs. Aucun fournisseur fermé ne le publie : c'est l'estimation la plus contestable du calcul."),
-        ("weights", "Pondération des tokens", spread(weights.min, weights.max),
-         "Coût énergétique relatif du prefill et du cache par rapport au décodage. Dérivation interne TRACE, hors périmètre EcoLogits."),
+        ("weights", "Entrée et cache", spread(prompt.min, prompt.max),
+         "Coût du prefill et des lectures de cache, par bilan de FLOPs. Dérivation interne TRACE, hors périmètre EcoLogits."),
+        ("batch", "Taille des lots", spread(batch.min, batch.max),
+         "Nombre de requêtes servies ensemble, de 32 à 128. EcoLogits retient 64 ; aucun fournisseur ne publie la sienne."),
         ("grid", "Mix électrique", spread(g_min, g_max),
          "Amplitude entre la France et la moyenne mondiale. Ce n'est pas une incertitude de mesure mais une hypothèse de localisation."),
-        ("infra", "Infrastructure (PUE)", spread(infra_bound(false), infra_bound(true)),
+        ("infra", "Infrastructure (PUE)", spread(infra.min, infra.max),
          "Rendement du centre de données, entre les bornes annoncées par les exploitants possibles du fournisseur."),
     ]
     .into_iter()

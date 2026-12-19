@@ -59,36 +59,85 @@ fn un_token_genere_coute_bien_plus_qu_un_token_lu_en_cache() {
     );
 }
 
-#[test]
-fn regression_l_energie_gpu_n_est_pas_multipliee_par_le_nombre_de_gpu() {
-    // La corrélation EcoLogits rend DÉJÀ l'énergie de l'ensemble des GPU
-    // servant le modèle. Contrôle physique : à 70 Md de paramètres actifs,
-    // ~7,7 mWh par token généré. Un facteur `gpu_count` parasite ferait
-    // exploser ce chiffre, et c'est le genre d'erreur qu'un portage introduit
-    // sans que rien ne la signale.
-    let m = Model {
+/// Un modèle de taille connue, sans fourchette, pour les contrôles chiffrés.
+fn sized(provider: &str, total: f64, active: f64) -> Model {
+    Model {
         id: "test".into(),
         label: "test".into(),
-        provider: "anthropic".into(),
+        provider: provider.into(),
         family: "test".into(),
         pricing: None,
         context: None,
         params: ParamProfile {
-            total: Range::new(140.0, 140.0),
-            active: Range::new(70.0, 70.0),
+            total: Range::new(total, total),
+            active: Range::new(active, active),
             ..param_profile("claude-opus")
         },
-    };
-    let opts = Options {
+    }
+}
+
+fn at_batch(b: f64) -> Options {
+    Options {
         pue: Some(1.0),
+        batch: Some(Range::new(b, b)),
         ..Options::default()
+    }
+}
+
+#[test]
+fn le_decodage_rend_les_chiffres_du_paquet_ecologits() {
+    // Valeurs produites par `compute_llm_impacts` du paquet Python
+    // ecologits 0.12.0 : 1000 tokens générés, PUE 1, 369 gCO2e/kWh. Elles
+    // trahiraient aussi bien un `gpu_count` oublié (la régression 0.12 rend
+    // l'énergie d'UN GPU) qu'un lot oublié dans la part serveur.
+    for (active, total, wh, usage_g, embodied_g) in [
+        (70.0, 140.0, 1.0958816547, 0.4043803306, 0.1131939066),
+        (20.0, 100.0, 0.3457105487, 0.1275671925, 0.0345100780),
+        (70.0, 300.0, 2.1917633094, 0.8087606612, 0.2263878131),
+    ] {
+        let m = sized("anthropic", total, active);
+        let e = carbon::estimate(&tk(0, 1000, 0, 0), &m, &at_batch(64.0));
+        let close = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-6;
+        assert!(close(e.energy_wh.mid, wh), "{} Wh", e.energy_wh.mid);
+        assert!(close(e.usage_g, usage_g), "{} g d'usage", e.usage_g);
+        assert!(close(e.embodied_g, embodied_g), "{} g", e.embodied_g);
+    }
+}
+
+#[test]
+fn au_dela_d_un_serveur_les_gpu_s_arrondissent_a_des_serveurs_entiers() {
+    let gpus = |total| {
+        let m = sized("anthropic", total, 50.0);
+        carbon::estimate(&tk(0, 1, 0, 0), &m, &at_batch(64.0)).gpu_count
     };
-    let e = carbon::estimate(&tk(0, 1000, 0, 0), &m, &opts);
-    let per_token = e.energy_wh.mid / 1000.0;
-    assert!(
-        per_token > 0.006 && per_token < 0.012,
-        "{per_token} Wh/token hors de l'ordre de grandeur attendu"
+    assert_eq!(gpus(10.0), 1.0);
+    assert_eq!(gpus(140.0), 8.0); // 5 GPU, arrondis à la puissance de deux
+    assert_eq!(gpus(800.0), 24.0); // 24 GPU : trois serveurs, et non 32
+}
+
+#[test]
+fn un_lot_plus_grand_allege_la_generation_mais_pas_l_entree() {
+    let m = sized("anthropic", 300.0, 70.0);
+    let wh = |t: Tokens, b: f64| carbon::estimate(&t, &m, &at_batch(b)).energy_wh.mid;
+    assert!(wh(tk(0, 1000, 0, 0), 128.0) < wh(tk(0, 1000, 0, 0), 32.0));
+    // Le prefill occupe déjà le GPU à plein : son coût est absolu.
+    assert_eq!(
+        wh(tk(1000, 0, 5000, 100), 128.0),
+        wh(tk(1000, 0, 5000, 100), 32.0)
     );
+}
+
+#[test]
+fn un_modele_local_ne_beneficie_pas_des_lots() {
+    let m = sized("local", 8.0, 8.0);
+    let t = tk(0, 1000, 0, 0);
+    let a = carbon::estimate(&t, &m, &at_batch(32.0)).energy_wh.mid;
+    let b = carbon::estimate(&t, &m, &at_batch(128.0)).energy_wh.mid;
+    assert_eq!(a, b);
+    // EcoLogits 0.8 : 8,91e-5 × 8 + 1,43e-3 Wh de GPU par token, plus un
+    // huitième de serveur à 1 kW pendant 8,02e-4 × 8 + 2,23e-2 s.
+    let expected = 1000.0 * (2.1428e-3 + 0.028716 / 3600.0 * 125.0);
+    assert!((a / expected - 1.0).abs() < 1e-6, "{a} Wh");
 }
 
 #[test]

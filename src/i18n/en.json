@@ -241,7 +241,7 @@
   "report.lever": "Lever",
   "report.low": "Low",
   "report.method": "Method",
-  "report.methodBody": "EcoLogits / Boavizta methodology: GPU energy linear in active parameters, server share allocated through latency, data-center PUE, hardware manufacturing amortized over five years, water from cooling and electricity production. EcoLogits counts output tokens only; TRACE extends it by weighting each token class (cache reads, cache writes, input) by its energy cost relative to a decoded token. Providers do not publish model sizes, so the result is a range, never a point value.",
+  "report.methodBody": "EcoLogits 0.12 / Boavizta methodology: GPU energy linear in active parameters, server share allocated through latency and split across the requests of a batch, data-center PUE, hardware manufacturing amortized over three years, water from cooling and electricity production. EcoLogits counts output tokens only; TRACE extends it by costing input, cache writes and cache reads from a compute estimate. Providers do not publish model sizes, so the result is a range, never a point value.",
   "report.metric": "Metric",
   "report.mid": "Median",
   "report.model": "Model",

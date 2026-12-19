@@ -117,39 +117,42 @@ count, which would produce a false value presented as a measurement.
 
 ### Carbon footprint
 
-**EcoLogits / Boavizta** method, applied as-is:
+**[EcoLogits 0.12](https://ecologits.ai/0.12/methodology/llm_inference/) /
+Boavizta** method. A reference test checks the generation part against the
+figures produced by the EcoLogits package itself:
 
 1. GPU energy per generated token is linear in the number of **active**
-   parameters — true for a dense model as much as for a mixture-of-experts.
+   parameters — true for a dense model as much as for a mixture-of-experts —
+   and falls as the server handles more requests together. EcoLogits assumes
+   batches of 64; TRACE opens that to 32–128, since no provider publishes
+   theirs.
 2. The rest of the server is allocated pro rata to the GPUs mobilized, via
-   latency.
-3. The data center's PUE covers cooling and distribution losses. TRACE does
-   not use a generic 1.2 PUE: each provider carries the range announced by
-   the operators that host it (Anthropic on AWS and Google Cloud, OpenAI on
-   Azure), and an unknown provider opens up to an ordinary colocation data
-   center's range.
-4. Hardware manufacturing is amortized over five years, pro rata to
-   occupancy time.
+   latency shared across the batch.
+3. The data center's PUE covers cooling and distribution losses. Each
+   provider carries the range announced by the operators that host it
+   (Anthropic on AWS and Google Cloud, OpenAI on Azure), and an unknown
+   provider opens up to an ordinary colocation data center's range.
+4. Hardware manufacturing (8-GPU H100 server) is amortized over three years,
+   pro rata to occupancy time.
 5. The **water footprint** follows the same energy: on-site cooling
    (provider's WUE, applied to IT energy) plus the water consumed off-site to
    produce the electricity, which generally dominates the first term.
 
+A model running on your own machine serves one request at a time: it keeps the
+EcoLogits 0.8 constants, which predate batching.
+
 **A TRACE-specific extension, presented as such.** EcoLogits only counts
 *output* tokens. That's untenable for agentic usage: this machine observes
-1.30B cached-read tokens against 4.4M generated. Ignoring them would
-underestimate the footprint by two orders of magnitude. Each token class is
-therefore weighted by its energy cost relative to a decoded token, based on a
-FLOPs accounting rather than intuition — a 37k-token prefill on a
-100B-active-parameter model represents 7.4·10¹⁵ FLOPs, roughly 6.6 Wh on
-eight A100s at 40% MFU, giving a ratio of about 0.017 relative to decoding.
+1.30B cached-read tokens against 4.4M generated. Input is therefore costed in
+absolute terms, from a FLOPs accounting rather than intuition: on a
+100B-active-parameter model, one input token takes 2·10¹¹ FLOPs, or 0.5 ms of
+an H100 at 40% utilization, roughly 0.1 mWh. Unlike generation, that cost
+doesn't fall with larger batches. A cache write counts as 1.17 input tokens, a
+cache read as 0.05 to 0.083.
 
 **The result is a range, never a point value.** Providers don't publish
 their model sizes: parameters are wide-bound estimates, which propagate to
 the display. A single figure would suggest a measurement that doesn't exist.
-
-Note: EcoLogits produces higher values than provider self-reports (≈2 Wh
-versus ≈0.3 Wh for a short request). That's a known methodological
-divergence, not a calculation error.
 
 The grid mix is adjustable (France 56 g/kWh … world 480 g/kWh). The default
 is the US average for closed models, since most inference capacity sits
@@ -166,10 +169,10 @@ in the `--json` output:
   world), with the ratio to the selected mix;
 - **the uncertainty breakdown**, lever by lever. Each lever is replayed
   alone, the others held at their midpoint, and the high/low bound ratio
-  obtained measures what it contributes on its own. In practice model size
-  and grid mix dominate (×5 each), token weighting follows (×2.4), and PUE
-  barely matters (×1.1) — the only assumption for which operators publish
-  anything.
+  obtained measures what it contributes on its own. On a typical month of
+  Claude Code, grid mix (×4.6) and model size (×3.5) dominate, input and cache
+  cost follows (×2.9), then batch size (×1.5), and PUE barely matters (×1.1) —
+  the only assumption for which operators publish anything.
 
 This is not statistical uncertainty propagation: the bounds are not
 confidence intervals and the levers don't combine linearly. It's a

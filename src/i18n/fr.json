@@ -241,7 +241,7 @@
   "report.lever": "Levier",
   "report.low": "Bas",
   "report.method": "Méthode",
-  "report.methodBody": "Méthodologie EcoLogits / Boavizta : énergie GPU linéaire en paramètres actifs, part serveur répartie par la latence, PUE du centre de données, fabrication du matériel amortie sur cinq ans, eau du refroidissement et de la production d’électricité. EcoLogits ne compte que les tokens de sortie ; TRACE l’étend en pondérant chaque classe de tokens (lecture et écriture de cache, entrée) par son coût énergétique relatif à un token décodé. Les fournisseurs ne publient pas la taille de leurs modèles : le résultat est une fourchette, jamais un point.",
+  "report.methodBody": "Méthodologie EcoLogits 0.12 / Boavizta : énergie GPU linéaire en paramètres actifs, part serveur répartie par la latence et partagée entre les requêtes d’un même lot, PUE du centre de données, fabrication du matériel amortie sur trois ans, eau du refroidissement et de la production d’électricité. EcoLogits ne compte que les tokens de sortie ; TRACE l’étend en chiffrant l’entrée, l’écriture et la lecture de cache par un bilan de calcul. Les fournisseurs ne publient pas la taille de leurs modèles : le résultat est une fourchette, jamais un point.",
   "report.metric": "Grandeur",
   "report.mid": "Médiane",
   "report.model": "Modèle",
