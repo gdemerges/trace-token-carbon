@@ -205,6 +205,26 @@ fn l_eau_suit_l_energie_et_reste_une_fourchette() {
 }
 
 #[test]
+fn l_eau_suit_le_mix_choisi_et_rend_les_chiffres_d_ecologits() {
+    let m = sized("openai", 140.0, 70.0);
+    let on = |key: &str| {
+        let o = Options {
+            grid_key: Some(key.into()),
+            ..at_batch(64.0)
+        };
+        carbon::estimate(&tk(0, 1000, 0, 0), &m, &o)
+    };
+    // WCF = énergie informatique × (WUE sur site + PUE × WUE hors site).
+    let expected = 1.0958816547e-3 * (0.569 + 3.1321);
+    let us = on("us-average");
+    assert!((us.water_l.mid / expected - 1.0).abs() < 1e-6);
+    // L'eau ne suit pas le carbone : la Suède émet moins et évapore plus.
+    let se = on("sweden");
+    assert!(se.grams_co2e.mid < us.grams_co2e.mid);
+    assert!(se.water_l.mid > us.water_l.mid);
+}
+
+#[test]
 fn un_fournisseur_inconnu_ouvre_la_fourchette_au_lieu_de_la_flatter() {
     // Le défaut ne doit jamais être l'hypothèse avantageuse : un modèle non
     // rattaché prend le mix mondial et la plage de PUE la plus large.

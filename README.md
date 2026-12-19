@@ -136,7 +136,10 @@ figures produced by the EcoLogits package itself:
    pro rata to occupancy time.
 5. The **water footprint** follows the same energy: on-site cooling
    (provider's WUE, applied to IT energy) plus the water consumed off-site to
-   produce the electricity, which generally dominates the first term.
+   produce the electricity, which dominates the first term. The latter
+   depends on the selected grid, per country (EcoLogits 0.12), and doesn't
+   track carbon: Sweden emits little but evaporates twice as much water per kWh
+   as the United States. Water used to manufacture the hardware isn't counted.
 
 A model running on your own machine serves one request at a time: it keeps the
 EcoLogits 0.8 constants, which predate batching.

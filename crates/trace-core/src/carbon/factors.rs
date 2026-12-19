@@ -216,7 +216,7 @@ pub struct ProviderInfra {
     pub hosts: &'static str,
     pub pue: Range,
     /// Eau consommée SUR le site (refroidissement), en litres par kWh
-    /// informatique. L'eau hors site dépend du mix et vit dans [`WATER`].
+    /// informatique. L'eau hors site dépend du mix et vit dans [`Grid`].
     pub wue_l: Range,
     pub grid_key: &'static str,
     /// Sert une requête à la fois, sans lots : la machine de l'utilisateur.
@@ -234,7 +234,7 @@ pub fn provider_infra(provider: &str) -> ProviderInfra {
             label: "Anthropic".to_string(),
             hosts: "Amazon Web Services, Google Cloud",
             pue: Range::new(1.09, 1.2),
-            wue_l: Range::new(0.18, 1.1),
+            wue_l: Range::new(0.13, 0.999),
             grid_key: "us-average",
             sequential: false,
             source: "providerInfra",
@@ -245,7 +245,7 @@ pub fn provider_infra(provider: &str) -> ProviderInfra {
             label: "OpenAI".to_string(),
             hosts: "Microsoft Azure",
             pue: Range::new(1.12, 1.25),
-            wue_l: Range::new(0.3, 0.5),
+            wue_l: Range::new(0.569, 0.569),
             grid_key: "us-average",
             sequential: false,
             source: "providerInfra",
@@ -276,17 +276,6 @@ pub fn provider_infra(provider: &str) -> ProviderInfra {
     }
 }
 
-/// Empreinte eau hors site : celle qu'il a fallu pour produire l'électricité.
-///
-/// Elle domine généralement l'eau de refroidissement et dépend du mix — un
-/// réseau nucléaire ou thermique en consomme beaucoup, un réseau éolien
-/// presque rien. Faute d'un facteur par pays, une fourchette couvrant les mix
-/// courants : grossier, mais honnête tant qu'elle est affichée comme telle.
-pub struct Water;
-impl Water {
-    pub const OFFSITE_L_PER_KWH: Range = Range::new(1.2, 3.1);
-}
-
 /// Intensité carbone du réseau, en gCO2eq/kWh.
 ///
 /// Toutes ces valeurs sont des facteurs de LOCALISATION au sens du GHG
@@ -301,39 +290,52 @@ pub struct Grid {
     pub key: &'static str,
     pub label: String,
     pub value: f64,
+    /// Eau consommée HORS site pour produire l'électricité, en litres par kWh
+    /// au compteur. Elle domine l'eau de refroidissement, et ne suit pas le
+    /// carbone : un réseau hydraulique ou nucléaire émet peu mais évapore
+    /// beaucoup.
+    pub water_l_per_kwh: f64,
     pub source: &'static str,
     pub basis: &'static str,
 }
 
-const GRID_TABLE: &[(&str, f64, &str)] = &[
-    ("france", 56.0, "ademe"),
-    ("sweden", 40.0, "ember"),
-    ("canada", 120.0, "ember"),
-    ("uk", 210.0, "ember"),
-    ("eu-27", 250.0, "ember"),
-    ("us-west", 240.0, "epaEgrid"),
-    ("us-east", 320.0, "epaEgrid"),
-    ("us-average", 369.0, "epaEgrid"),
-    ("germany", 380.0, "ember"),
-    ("world", 480.0, "ember"),
-    ("asia", 540.0, "ember"),
+/// Eau hors site, relevée dans EcoLogits 0.12 (données du World Resources
+/// Institute). Les régions des États-Unis prennent la valeur du pays ; une zone
+/// sans facteur propre prend la moyenne mondiale, comme le fait EcoLogits.
+const WATER_US: f64 = 3.1321;
+const WATER_WORLD: f64 = 3.908;
+
+/// Clé, gCO2e/kWh, litres d'eau par kWh, source de l'intensité carbone.
+const GRID_TABLE: &[(&str, f64, f64, &str)] = &[
+    ("france", 56.0, 3.6737, "ademe"),
+    ("sweden", 40.0, 6.0315, "ember"),
+    ("canada", 120.0, 8.1662, "ember"),
+    ("uk", 210.0, 2.329, "ember"),
+    ("eu-27", 250.0, WATER_WORLD, "ember"),
+    ("us-west", 240.0, WATER_US, "epaEgrid"),
+    ("us-east", 320.0, WATER_US, "epaEgrid"),
+    ("us-average", 369.0, WATER_US, "epaEgrid"),
+    ("germany", 380.0, 1.947, "ember"),
+    ("world", 480.0, WATER_WORLD, "ember"),
+    ("asia", 540.0, WATER_WORLD, "ember"),
 ];
 
 pub fn grid(key: &str) -> Option<Grid> {
     GRID_TABLE
         .iter()
-        .find(|(k, _, _)| *k == key)
-        .map(|(k, v, s)| Grid {
+        .find(|(k, ..)| *k == key)
+        .map(|(k, v, w, s)| Grid {
             key: k,
             label: t(&format!("grid.{k}")),
             value: *v,
+            water_l_per_kwh: *w,
             source: s,
             basis: "location-based",
         })
 }
 
 pub fn grid_keys() -> Vec<&'static str> {
-    GRID_TABLE.iter().map(|(k, _, _)| *k).collect()
+    GRID_TABLE.iter().map(|(k, ..)| *k).collect()
 }
 
 /// Filet de sécurité si un fournisseur n'a pas d'infrastructure connue. En
@@ -560,6 +562,14 @@ pub fn factor_table(grid_key: Option<&str>) -> Vec<FactorRow> {
             g.source,
             &format!("Approche {}.", g.basis),
         ));
+        rows.push(row(
+            G_WATER,
+            format!("{} — eau hors site", g.label),
+            g.water_l_per_kwh.to_string(),
+            "L/kWh",
+            "ecologits",
+            "Eau consommée pour produire l'électricité, d'après le World Resources Institute. Les régions des États-Unis prennent la valeur du pays ; l'Union européenne et l'Asie, la moyenne mondiale, faute d'un facteur propre.",
+        ));
     }
 
     for key in ["anthropic", "openai", "local", "unknown"] {
@@ -577,10 +587,9 @@ pub fn factor_table(grid_key: Option<&str>) -> Vec<FactorRow> {
             format!("{} — eau sur site", i.label),
             format!("{} – {}", i.wue_l.min, i.wue_l.max),
             "L/kWh",
-            if i.wue_l.max > 0.0 {
-                "waterFootprint"
-            } else {
-                i.source
+            match key {
+                "anthropic" | "openai" => "ecologits",
+                _ => "traceDerived",
             },
             &format!("Hébergement : {}.", i.hosts),
         ));
@@ -599,11 +608,6 @@ pub fn factor_table(grid_key: Option<&str>) -> Vec<FactorRow> {
             &format!("Hypothèse de localisation pour {key}."),
         ));
     }
-
-    rows.push(row(G_WATER, "OFFSITE_L_PER_KWH".to_string(),
-                  format!("{} – {}", Water::OFFSITE_L_PER_KWH.min, Water::OFFSITE_L_PER_KWH.max),
-                  "L/kWh", "waterFootprint",
-                  "Eau consommée pour produire l'électricité, hors site. Fourchette couvrant les mix électriques courants, faute d'un facteur par pays."));
 
     for e in equivalent_specs() {
         rows.push(row(

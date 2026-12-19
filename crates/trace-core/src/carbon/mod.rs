@@ -15,7 +15,7 @@ use crate::models::{Model, ParamProfile, Range};
 use crate::util::Tokens;
 use factors::{
     grid, pin_range, provider_infra, BoundPromptCost, Ecologits as E, Hardware, PromptCost,
-    Sequential, Water, DEFAULT_GRID_CLOUD, GRID_SENSITIVITY, PROMPT_COST,
+    Sequential, DEFAULT_GRID_CLOUD, GRID_SENSITIVITY, PROMPT_COST,
 };
 use serde::Serialize;
 
@@ -223,16 +223,16 @@ pub fn estimate(tokens: &Tokens, model: &Model, opts: &Options) -> Estimate {
 
     // L'eau de refroidissement se rapporte à l'énergie informatique — c'est la
     // définition du WUE — la production d'électricité à l'énergie au compteur.
-    let to_water = |b: &Bound, wue: f64, offsite: f64| {
-        (b.it_energy_wh / 1000.0) * wue + (b.energy_wh / 1000.0) * offsite
-    };
+    let offsite = resolved.as_ref().map_or(0.0, |g| g.water_l_per_kwh);
+    let to_water =
+        |b: &Bound, wue: f64| (b.it_energy_wh / 1000.0) * wue + (b.energy_wh / 1000.0) * offsite;
 
     let g_min = to_grams(&low);
     let g_max = to_grams(&high);
     let e_min = low.energy_wh;
     let e_max = high.energy_wh;
-    let w_min = to_water(&low, infra.wue_l.min, Water::OFFSITE_L_PER_KWH.min);
-    let w_max = to_water(&high, infra.wue_l.max, Water::OFFSITE_L_PER_KWH.max);
+    let w_min = to_water(&low, infra.wue_l.min);
+    let w_max = to_water(&high, infra.wue_l.max);
 
     let mid_energy = mid(e_min, e_max);
 

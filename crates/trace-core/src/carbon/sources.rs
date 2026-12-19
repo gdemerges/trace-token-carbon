@@ -126,17 +126,7 @@ const SOURCES: &[Source] = &[
         version: None,
         consulted_on: None,
         pinned: false,
-        note: "PUE et WUE annoncés par les exploitants, en moyenne de flotte et non par site. Deux réserves : ce sont des moyennes annuelles mondiales, alors que le site qui sert l'inférence est inconnu ; et ce sont des chiffres déclarés, non audités par un tiers. Les fourchettes retenues couvrent l'écart entre exploitants plutôt que de retenir le meilleur.",
-    },
-    Source {
-        id: "waterFootprint",
-        label: "Making AI Less Thirsty — empreinte eau de l’inférence",
-        publisher: "Li et al. (UC Riverside / UT Arlington), arXiv:2304.03271",
-        url: "https://arxiv.org/abs/2304.03271",
-        version: None,
-        consulted_on: None,
-        pinned: false,
-        note: "Distingue l'eau consommée SUR le site (refroidissement) de l'eau consommée HORS site pour produire l'électricité. La seconde domine largement, et dépend du mix électrique — donc de la même hypothèse de localisation que le carbone.",
+        note: "PUE annoncés par les exploitants, en moyenne de flotte et non par site. Deux réserves : ce sont des moyennes annuelles mondiales, alors que le site qui sert l'inférence est inconnu ; et ce sont des chiffres déclarés, non audités par un tiers. Les fourchettes retenues couvrent l'écart entre exploitants plutôt que de retenir le meilleur.",
     },
     Source {
         id: "providerPricing",
