@@ -107,7 +107,7 @@ fn attach_previous(groups: &mut [Group], previous: &[Group]) {
 
 /// Agrège des événements par une clé arbitraire, en conservant la ventilation
 /// par modèle à l'intérieur de chaque groupe pour pouvoir chiffrer.
-fn group_by<F>(events: &[Event], key_of: F, opts: &Options) -> Vec<Group>
+pub(crate) fn group_by<F>(events: &[Event], key_of: F, opts: &Options) -> Vec<Group>
 where
     F: Fn(&Event) -> Option<String>,
 {

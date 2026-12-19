@@ -54,6 +54,7 @@ fn event(ts: i64, total: i64) -> Event {
         requests: 1,
         subagent: false,
         compacted: None,
+        machine: None,
     }
 }
 
@@ -202,7 +203,9 @@ fn dossier_en_0700_index_et_configuration_en_0600() {
 #[test]
 fn la_compaction_replie_a_l_heure_et_conserve_les_totaux() {
     let now = trace_core::util::now_ms();
-    let old = now - 200 * DAY_MS;
+    // Calé sur une heure pleine : sans cela, le test échouait quand il tournait
+    // dans les deux dernières minutes d'une heure.
+    let old = (now - 200 * DAY_MS) / 3_600_000 * 3_600_000;
     // Trois requêtes dans la même heure, plus une récente.
     let events = vec![
         event(old, 100),

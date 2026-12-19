@@ -33,6 +33,7 @@ fn sample_report() -> Value {
         requests: 1,
         subagent: false,
         compacted: None,
+        machine: None,
     }];
     let opts = Options {
         from: Some(now - 86_400_000),

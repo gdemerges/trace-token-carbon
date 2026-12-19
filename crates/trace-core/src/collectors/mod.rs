@@ -32,6 +32,10 @@ pub struct Event {
     /// doit pas l'être une seconde fois.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub compacted: Option<String>,
+    /// Le poste d'où vient l'événement, quand il a été importé. `None` : celui
+    /// qui exécute TRACE. Voir [`crate::history`].
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub machine: Option<String>,
 }
 
 /// L'état réel d'une limite de débit, tel que le fournisseur le rapporte.

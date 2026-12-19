@@ -206,6 +206,7 @@ pub fn collect(configured_dir: Option<&str>, state: &CollectorState) -> Collecte
                 requests: 1,
                 subagent: rec["isSidechain"].as_bool().unwrap_or(false),
                 compacted: None,
+                machine: None,
             });
         });
 

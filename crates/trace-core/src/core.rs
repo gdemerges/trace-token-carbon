@@ -20,7 +20,8 @@ const DAY_MS: i64 = 86_400_000;
 /// tronqué force un ré-scan complet depuis le début.
 fn event_key(e: &Event) -> String {
     format!(
-        "{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}",
+        e.machine.as_deref().unwrap_or(""),
         e.source,
         e.ts,
         e.session.as_deref().unwrap_or(""),
@@ -91,6 +92,15 @@ pub struct State {
     /// Vrai tant qu'aucune source n'a été lue : on n'affiche que ce que
     /// l'index avait retenu la dernière fois.
     pub loading: bool,
+}
+
+impl State {
+    /// Remplace l'index, et la copie que les vues en lisent.
+    pub fn set_index(&mut self, index: Index) {
+        self.events = index.events.clone();
+        self.quota = index.quota.clone();
+        self.index = index;
+    }
 }
 
 /// L'état tel que l'index l'a laissé, sans lire une source ni toucher au
@@ -194,6 +204,7 @@ pub fn refresh_from(idx: Index, config: Config, persist: bool, force: bool) -> S
         quota,
         compacted_through,
         live: collected.live.clone(),
+        machines: idx.machines,
         unreadable,
         ..Index::default()
     };
@@ -265,6 +276,9 @@ pub struct Snapshot {
     /// La rentabilité de chaque abonnement dont le prix est renseigné.
     pub subscriptions: Vec<crate::subscription::SubscriptionStatus>,
     pub loading: bool,
+    /// Ce poste et ceux dont l'historique a été importé, sur la période. Vide
+    /// tant que rien n'a été importé.
+    pub machines: Vec<crate::history::MachineUsage>,
     /// Quand les tarifs ont été relevés, et s'il est temps de les relire.
     pub prices: crate::models::PricesAge,
     /// Ce que les sources rapportent au-delà des tokens — pour l'instant, le
@@ -315,6 +329,7 @@ pub fn snapshot(state: &State, opts: &SnapshotOptions) -> Snapshot {
     };
 
     let mut rep = report(&state.events, &report_opts);
+    let machines = crate::history::usage(&state.events, &state.index.machines, &report_opts);
     let mut gauges = compute_gauges(&state.events, &state.quota, config, to);
 
     // La jauge en direct porte l'échéance du prochain relevé.
@@ -342,7 +357,7 @@ pub fn snapshot(state: &State, opts: &SnapshotOptions) -> Snapshot {
     // L'afficher tel quel donnerait « Claude Code — 4 » sur une base de 6 000.
     let mut indexed: HashMap<&str, usize> = HashMap::new();
     let mut in_range: HashMap<&str, usize> = HashMap::new();
-    for e in &state.events {
+    for e in state.events.iter().filter(|e| e.machine.is_none()) {
         *indexed.entry(e.source.as_str()).or_default() += 1;
         if e.ts >= from && e.ts <= to {
             *in_range.entry(e.source.as_str()).or_default() += 1;
@@ -404,6 +419,7 @@ pub fn snapshot(state: &State, opts: &SnapshotOptions) -> Snapshot {
         budget: crate::budget::status(&state.events, config, now_ms()),
         subscriptions: crate::subscription::status(&state.events, config, now_ms()),
         loading: state.loading,
+        machines,
         prices: crate::models::prices_age(now_ms()),
         extra: match &state.cost {
             Some(c) => serde_json::json!({ "anthropic-api": { "cost": c } }),

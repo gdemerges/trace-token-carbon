@@ -64,6 +64,7 @@ fn snap_with(gauges: Vec<Gauge>, tokens_total: i64, cost: f64, grams: f64) -> Sn
         requests: 1,
         subagent: false,
         compacted: None,
+        machine: None,
     };
     let mut rep = report(
         &[event],
@@ -100,6 +101,7 @@ fn snap_with(gauges: Vec<Gauge>, tokens_total: i64, cost: f64, grams: f64) -> Sn
         subscriptions: vec![],
         prices: trace_core::models::prices_age(0),
         loading: false,
+        machines: vec![],
         budget: None,
         extra: serde_json::Value::Null,
     }

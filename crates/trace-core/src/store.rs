@@ -18,7 +18,7 @@ use crate::util::{now_ms, Tokens};
 use chrono::{Local, TimeZone, Timelike};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -451,6 +451,8 @@ pub struct Index {
     /// redémarrage ne refrappe pas l'API et n'hérite pas d'une attente muette.
     #[serde(default)]
     pub live: crate::collectors::anthropic_oauth::LiveState,
+    /// Les postes dont l'historique a été importé, par identifiant.
+    pub machines: BTreeMap<String, crate::history::Machine>,
     /// Signalé à l'appelant quand la rétention a été élargie et que les offsets
     /// ont été remis à zéro. Non persisté.
     #[serde(skip)]
@@ -516,6 +518,7 @@ pub fn adapt_index(idx: Index, config: &Config) -> Index {
             events: idx.events,
             quota: idx.quota,
             live: idx.live,
+            machines: idx.machines,
             // La relecture complète repasserait sur des périodes déjà
             // repliées : la borne de compaction voyage avec l'index pour que
             // la fusion sache écarter ce détail redevenu inutile.
@@ -565,6 +568,16 @@ pub fn compact(
         };
     }
     let cutoff = now - older_than_days * DAY_MS;
+    let (events, folded) = fold_hourly(events, cutoff);
+    Compacted {
+        events,
+        compacted_through: cutoff,
+        folded,
+    }
+}
+
+/// Le repli lui-même : tout ce qui précède `cutoff` passe à l'heure.
+pub(crate) fn fold_hourly(events: Vec<Event>, cutoff: i64) -> (Vec<Event>, usize) {
     let mut recent = Vec::new();
     let mut buckets: HashMap<String, Event> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -586,7 +599,8 @@ pub fn compact(
             .map(|d| d.timestamp_millis())
             .unwrap_or(e.ts);
         let key = format!(
-            "{hour}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
+            "{hour}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
+            e.machine.as_deref().unwrap_or(""),
             e.source,
             e.model,
             e.project.as_deref().unwrap_or(""),
@@ -613,6 +627,7 @@ pub fn compact(
                         requests: if e.requests != 0 { e.requests } else { 1 },
                         subagent: e.subagent,
                         compacted: Some("hour".to_string()),
+                        machine: e.machine,
                     },
                 );
             }
@@ -631,11 +646,7 @@ pub fn compact(
         compacted
     };
     all.shrink_to_fit();
-    Compacted {
-        events: all,
-        compacted_through: cutoff,
-        folded,
-    }
+    (all, folded)
 }
 
 /// Signature bon marché de l'état persistable.
@@ -656,7 +667,7 @@ pub fn index_signature(idx: &Index, retention_days: i64) -> String {
         .flat_map(|c| c.files.values())
         .fold((0usize, 0u64), |(n, sum), f| (n + 1, sum + f.offset));
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{files}|{offsets}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{files}|{offsets}|{}|{}|{}",
         retention_days,
         idx.events.len(),
         volume,
@@ -666,6 +677,7 @@ pub fn index_signature(idx: &Index, retention_days: i64) -> String {
         idx.compacted_through,
         idx.live.fetched_at,
         idx.live.retry_after,
+        to_json(&idx.machines),
     )
 }
 
@@ -685,6 +697,23 @@ pub fn reset_signature() {
 /// l'appelant doit garder en mémoire, sous peine de voir la vue et le fichier
 /// diverger au prochain démarrage.
 pub fn save_index(idx: Index, config: &Config) -> Index {
+    persist_index(idx, config).0
+}
+
+/// Pourquoi l'index n'a pas été écrit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotWritten {
+    /// Un autre processus le tient, ou cet appelant ne doit pas écrire.
+    ReadOnly,
+    /// Il existe mais ne se lit pas : on n'écrit jamais par-dessus.
+    Unreadable,
+    Failed(String),
+}
+
+/// [`save_index`], qui dit aussi si l'écriture a eu lieu. Un rafraîchissement
+/// s'en passe — le suivant rattrapera — mais pas un import : l'annoncer
+/// réussi alors qu'il disparaîtra au redémarrage serait un mensonge.
+pub fn persist_index(idx: Index, config: &Config) -> (Index, Result<(), NotWritten>) {
     let now = now_ms();
     let cutoff = now - config.retention_days * DAY_MS;
 
@@ -703,29 +732,28 @@ pub fn save_index(idx: Index, config: &Config) -> Index {
         events: folded.events,
         quota: idx.quota.into_iter().filter(|q| q.ts >= cutoff).collect(),
         live: idx.live,
+        machines: idx.machines,
         reindexed: false,
         features: INDEX_FEATURES,
         unreadable: idx.unreadable,
     };
     if trimmed.unreadable {
-        return trimmed;
+        return (trimmed, Err(NotWritten::Unreadable));
     }
 
     let signature = index_signature(&trimmed, config.retention_days);
     {
-        let Ok(last) = LAST_SIGNATURE.lock() else {
-            return trimmed;
-        };
+        let last = LAST_SIGNATURE.lock().unwrap_or_else(|e| e.into_inner());
         if last.as_deref() == Some(signature.as_str()) {
-            return trimmed; // rien n'a bougé
+            return (trimmed, Ok(())); // rien n'a bougé
         }
     }
     // Un autre processus tient l'index : on lui laisse la main. Nos chiffres
     // restent justes en mémoire, on cesse simplement de réécrire par-dessus.
     if config.read_only || owned_by_another(now) {
-        return trimmed;
+        return (trimmed, Err(NotWritten::ReadOnly));
     }
-    match write_db(&trimmed) {
+    let written = match write_db(&trimmed) {
         Ok(()) => {
             if let Ok(mut last) = LAST_SIGNATURE.lock() {
                 *last = Some(signature);
@@ -737,10 +765,39 @@ pub fn save_index(idx: Index, config: &Config) -> Index {
             if legacy.exists() {
                 let _ = fs::rename(&legacy, legacy.with_extension("json.bak"));
             }
+            Ok(())
         }
-        Err(e) => log::error!("index : écriture impossible : {e}"),
+        Err(e) => {
+            log::error!("index : écriture impossible : {e}");
+            Err(NotWritten::Failed(e.to_string()))
+        }
+    };
+    (trimmed, written)
+}
+
+/// L'identifiant de ce poste, tiré au sort à la première demande.
+///
+/// Pas le nom de la machine : deux « MacBook-Pro » se remplaceraient l'un
+/// l'autre à l'import.
+pub fn machine_id() -> std::io::Result<String> {
+    use std::hash::{BuildHasher, Hasher};
+    let path = ensure_dir().join("machine-id");
+    match fs::read_to_string(&path) {
+        Ok(id) if !id.trim().is_empty() => return Ok(id.trim().to_string()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
     }
-    trimmed
+    // Les clés de `RandomState` viennent de l'aléa du système : assez pour
+    // distinguer des postes, sans dépendance de plus.
+    let draw = || {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_i64(now_ms());
+        h.write_u32(std::process::id());
+        h.finish()
+    };
+    let id = format!("{:016x}{:016x}", draw(), draw());
+    write_atomic(&path, &id, 0o600)?;
+    Ok(id)
 }
 
 // ---------------------------------------------------------------------------
@@ -889,6 +946,7 @@ fn write_db(idx: &Index) -> rusqlite::Result<()> {
                 to_json(&idx.collectors.keys().collect::<Vec<_>>()),
             ),
             ("live", to_json(&idx.live)),
+            ("machines", to_json(&idx.machines)),
         ] {
             meta.execute(params![k, v])?;
         }
@@ -976,6 +1034,7 @@ fn read_db() -> rusqlite::Result<Option<Index>> {
         events,
         quota,
         live: serde_json::from_str(json("live")).unwrap_or_default(),
+        machines: serde_json::from_str(json("machines")).unwrap_or_default(),
         reindexed: false,
         features: num("features") as u32,
         unreadable: false,

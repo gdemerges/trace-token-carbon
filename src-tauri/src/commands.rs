@@ -5,8 +5,8 @@
 //! et reconstruit les fenêtres de limitation. La fixture de développement a
 //! disparu avec elle.
 //!
-//! Ce qui reste non porté le dit au journal plutôt que de rendre une valeur
-//! plausible : les trois collecteurs réseau, et l'annexe méthodologique.
+//! Une commande qui échoue le dit au journal et à l'interface, plutôt que de
+//! rendre une valeur plausible.
 
 use crate::state::AppState;
 use crate::windows;
@@ -269,6 +269,39 @@ pub fn export_report(state: State<'_, AppState>, options: Option<Value>) -> Valu
         let path = save_export("trace-carbon-report", "", "md", &md)?;
         Ok(json!({ "ok": true, "filePath": path.to_string_lossy() }))
     })())
+}
+
+/// Écrit l'historique de ce poste dans Téléchargements, à porter sur un autre.
+#[tauri::command(async)]
+pub fn history_export(state: State<'_, AppState>) -> Value {
+    export_result((|| {
+        let path = save_export("trace-history", "", "json", &state.export_history()?)?;
+        Ok(json!({ "ok": true, "filePath": path.to_string_lossy() }))
+    })())
+}
+
+/// Importe l'historique d'un autre poste. L'interface en envoie le CONTENU,
+/// choisi dans le sélecteur du système : elle ne désigne jamais un chemin.
+#[tauri::command(async)]
+pub fn history_import(app: AppHandle, state: State<'_, AppState>, content: String) -> Value {
+    match state.import_history(&content) {
+        Ok(done) => {
+            crate::signal_update(&app);
+            json!({ "ok": true, "imported": done })
+        }
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
+#[tauri::command(async)]
+pub fn machine_remove(app: AppHandle, state: State<'_, AppState>, id: String) -> Value {
+    match state.remove_machine(&id) {
+        Ok(()) => {
+            crate::signal_update(&app);
+            json!({ "ok": true })
+        }
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
 }
 
 #[tauri::command]

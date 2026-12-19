@@ -12,6 +12,7 @@ pub mod budget;
 pub mod carbon;
 pub mod collectors;
 pub mod core;
+pub mod history;
 pub mod i18n;
 pub mod models;
 pub mod present;

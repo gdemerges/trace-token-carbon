@@ -45,6 +45,7 @@ fn ev(ts: i64, model: &str, project: Option<&str>, output: i64) -> Event {
         requests: 1,
         subagent: false,
         compacted: None,
+        machine: None,
     }
 }
 

@@ -25,6 +25,7 @@ fn event(ts: i64, model: &str, output: i64) -> Event {
         requests: 1,
         subagent: false,
         compacted: None,
+        machine: None,
     }
 }
 

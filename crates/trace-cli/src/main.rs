@@ -9,6 +9,7 @@ mod format;
 
 use format::{co2, num, pad, pad_start, tokens, usd, water};
 use trace_core::core::{self, SnapshotOptions};
+use trace_core::history;
 use trace_core::i18n::{self, t, t1, tp};
 use trace_core::util::now_ms;
 
@@ -160,7 +161,34 @@ fn main() {
     // L'index appartient à l'application tant qu'elle tourne. `save_index` le
     // vérifie de lui-même, mais le dire ici documente le contrat : la CLI lit
     // les mêmes chiffres et n'écrit que si la place est libre.
-    let state = core::refresh(config, true);
+    let mut state = core::refresh(config, true);
+
+    let path_of = |flag: &str| args.iter().find_map(|a| a.strip_prefix(flag));
+    if let Some(path) = path_of("--export-history=") {
+        let done = history::export(&state.events, now_ms())
+            .and_then(|text| write_private(path, &text).map_err(|e| format!("{path} : {e}")));
+        finish(done.map(|()| t1("cli.historyExported", "file", path)));
+        return;
+    }
+    if let Some(path) = path_of("--import-history=") {
+        let done = std::fs::read_to_string(path)
+            .map_err(|e| format!("{path} : {e}"))
+            .and_then(|text| history::import(&state.index, &state.config, &text, now_ms()));
+        match done {
+            Ok((index, imported)) => {
+                state.set_index(index);
+                finish(Ok(tp(
+                    "cli.historyImported",
+                    &[
+                        ("name", imported.name),
+                        ("n", num(imported.requests as f64, 0)),
+                    ],
+                )));
+            }
+            Err(e) => finish(Err(e)),
+        }
+    }
+
     let snap = core::snapshot(&state, &opts);
     let tot = &snap.report.totals;
 
@@ -355,6 +383,21 @@ fn main() {
         }
     }
 
+    if snap.prices.stale {
+        println!(
+            " {}{}{}",
+            c.red,
+            tp(
+                "cli.pricesStale",
+                &[
+                    ("date", snap.prices.read_on.to_string()),
+                    ("n", snap.prices.age_days.to_string())
+                ]
+            ),
+            c.off
+        );
+    }
+
     if has("--sources") {
         println!();
         for s in &snap.sources {
@@ -408,6 +451,32 @@ fn main() {
     println!();
 }
 
+/// Annonce l'issue sur stderr, pour laisser stdout à `--json`, et sort en
+/// erreur si elle est mauvaise : un script doit pouvoir s'y fier.
+fn finish(outcome: Result<String, String>) {
+    match outcome {
+        Ok(message) => eprintln!("{message}"),
+        Err(e) => {
+            eprintln!("trace: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Le fichier porte les noms des projets : lisible de son seul propriétaire.
+/// Refuse d'écraser, comme les exports de l'application.
+fn write_private(path: &str, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)?.write_all(text.as_bytes())
+}
+
 /// Un coût inconnu ne doit pas se fondre dans un total en se faisant passer
 /// pour la gratuité — jusque dans l'affichage.
 fn cost_or_none(tot: &trace_core::aggregate::Totals) -> Option<f64> {
@@ -459,6 +528,8 @@ fn print_json(snap: &trace_core::core::Snapshot, locale: &str) {
             // seulement où l'on en est : la trajectoire part avec le niveau.
             "saturatesAt": g.projection.as_ref().filter(|p| p.before_reset).map(|p| p.at),
         })).collect::<Vec<_>>(),
+        "pricesReadOn": snap.prices.read_on,
+        "machines": snap.machines,
         "budget": snap.budget,
         "reconciliation": snap.report.reconciliation.iter().map(|r| serde_json::json!({
             "family": r.family, "local": r.local, "billed": r.billed,

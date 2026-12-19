@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use trace_core::alerts::{self, Fired, Notification};
 use trace_core::core::{self, Snapshot, SnapshotOptions, State as CoreState};
-use trace_core::store::{self, Config};
+use trace_core::history;
+use trace_core::store::{self, Config, Index};
 use trace_core::update::Update;
 
 pub struct AppState {
@@ -164,6 +165,42 @@ impl AppState {
             s.config = next;
         }
         Ok(())
+    }
+
+    /// L'historique de ce poste, pour qu'un autre l'importe.
+    pub fn export_history(&self) -> Result<String, String> {
+        let events = {
+            let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            s.events.clone()
+        };
+        history::export(&events, trace_core::util::now_ms())
+    }
+
+    /// Modifie l'index hors d'un rafraîchissement. Sous le même verrou que lui :
+    /// un cycle en cours repartirait sinon de l'ancien index et l'écraserait.
+    fn edit_index<T>(
+        &self,
+        edit: impl FnOnce(&Index, &Config) -> Result<(Index, T), String>,
+    ) -> Result<T, String> {
+        let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
+        let (config, index) = {
+            let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (s.config.clone(), s.index.clone())
+        };
+        store::claim_ownership(trace_core::util::now_ms());
+        let (next, out) = edit(&index, &config)?;
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.set_index(next);
+        Ok(out)
+    }
+
+    pub fn import_history(&self, text: &str) -> Result<history::Imported, String> {
+        let now = trace_core::util::now_ms();
+        self.edit_index(|index, config| history::import(index, config, text, now))
+    }
+
+    pub fn remove_machine(&self, id: &str) -> Result<(), String> {
+        self.edit_index(|index, config| Ok((history::remove(index, config, id)?, ())))
     }
 
     /// L'export, construit sur la MÊME période que ce qui est affiché.

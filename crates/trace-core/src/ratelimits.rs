@@ -137,12 +137,15 @@ const MAX_CYCLES: usize = 40;
 /// Seules les sources à granularité « requête » conviennent. Un agrégat
 /// journalier est horodaté à minuit : le verser dans une fenêtre de cinq
 /// heures déversait la consommation d'une journée entière — et de toutes les
-/// machines de l'organisation — dans la seule fenêtre contenant minuit.
+/// machines de l'organisation — dans la seule fenêtre contenant minuit. Même
+/// raison pour un autre poste importé : replié à l'heure, et déjà ancien.
 pub fn window_events<'a>(events: &'a [Event], family: &str) -> Vec<&'a Event> {
     events
         .iter()
         .filter(|e| {
-            provenance::is_request_grain(&e.source) && provenance::meta(&e.source).family == family
+            e.machine.is_none()
+                && provenance::is_request_grain(&e.source)
+                && provenance::meta(&e.source).family == family
         })
         .collect()
 }

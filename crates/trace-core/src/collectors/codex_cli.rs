@@ -180,6 +180,7 @@ pub fn collect(configured_dir: Option<&str>, state: &CollectorState) -> Collecte
                 requests: 1,
                 subagent: false,
                 compacted: None,
+                machine: None,
             });
         });
 

@@ -283,6 +283,7 @@ pub fn parse_anthropic_buckets(buckets: &[Value]) -> Vec<Event> {
                 requests: n(&r["num_requests"]).max(1),
                 subagent: false,
                 compacted: None,
+                machine: None,
             });
         }
     }
@@ -321,6 +322,7 @@ pub fn parse_openai_buckets(buckets: &[Value]) -> Vec<Event> {
                 requests: n(&r["num_model_requests"]).max(1),
                 subagent: false,
                 compacted: None,
+                machine: None,
             });
         }
     }

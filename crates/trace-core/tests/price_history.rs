@@ -58,6 +58,7 @@ fn event(ts: i64) -> Event {
         requests: 1,
         subagent: false,
         compacted: None,
+        machine: None,
     }
 }
 

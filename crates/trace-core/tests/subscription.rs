@@ -24,6 +24,7 @@ fn spend(ts: i64, source: &str, usd: i64, subagent: bool) -> Event {
         requests: 1,
         subagent,
         compacted: None,
+        machine: None,
     }
 }
 
