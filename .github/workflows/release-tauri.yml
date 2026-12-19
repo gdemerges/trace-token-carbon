@@ -159,6 +159,10 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+      # Le trousseau passe par D-Bus sous Linux.
+      - name: Dépendances système (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - run: cargo build --release -p trace-cli --target ${{ matrix.target }}
       - name: Archiver
         shell: bash
