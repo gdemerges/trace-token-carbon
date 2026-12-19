@@ -13,7 +13,7 @@ import { importedOn } from './cards/machines.js';
 const gridOptions = (ctx) =>
   Object.entries(ctx.snap.methodology.grids)
     .sort((a, b) => a[1].value - b[1].value)
-    .map(([k, g]) => [k, `${g.label} — ${g.value} g/kWh`]);
+    .map(([k, g]) => [k, `${g.label} — ${nf(g.value)} g/kWh`]);
 
 export async function openSettings(ctx) {
   const cfg = await window.trace.getConfig();
