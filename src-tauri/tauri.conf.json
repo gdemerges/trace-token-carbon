@@ -41,6 +41,7 @@
     ],
     "macOS": {
       "minimumSystemVersion": "10.15",
+      "signingIdentity": "-",
       "entitlements": "../build/entitlements.mac.plist"
     },
     "linux": {

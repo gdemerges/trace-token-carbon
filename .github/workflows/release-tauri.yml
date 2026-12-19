@@ -15,13 +15,30 @@ permissions:
   contents: write
 
 jobs:
+  # Le brouillon d'abord, une seule fois : quatre constructions parallèles qui
+  # le créeraient chacune de leur côté en laisseraient plusieurs. Lancé hors
+  # d'un tag, le workflow construit tout et ne publie rien.
+  draft:
+    name: brouillon de release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Créer le brouillon
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release view "$TAG" || gh release create "$TAG" --draft --verify-tag --title "TRACE $TAG" --generate-notes
+
   build:
     name: ${{ matrix.label }}
+    needs: draft
     runs-on: ${{ matrix.os }}
     # Au niveau du job : le `if` d'une étape ne voit pas l'`env` de cette même
     # étape, seulement celui du job.
     env:
       WIN_CERTIFICATE_P12: ${{ secrets.WIN_CERTIFICATE_P12 }}
+      MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
     strategy:
       fail-fast: false
       matrix:
@@ -88,21 +105,33 @@ jobs:
           Set-Content -Path (Join-Path $env:RUNNER_TEMP 'tauri.sign.conf.json') -Value $overlay
           "config=--config $env:RUNNER_TEMP\tauri.sign.conf.json" >> $env:GITHUB_OUTPUT
 
-      - uses: tauri-apps/tauri-action@v0
+      # macOS — signature « Developer ID Application » puis notarisation. Les
+      # variables ne sont posées QUE si le certificat existe : définies mais
+      # vides, Tauri tente d'importer un certificat vide et échoue. Sans elles,
+      # la signature est « ad hoc » (`signingIdentity` de tauri.conf.json).
+      - name: Préparer la signature macOS
+        if: runner.os == 'macOS' && env.MAC_CERTIFICATE_P12 != ''
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # macOS — signature « Developer ID Application » puis notarisation.
-          # Absents, tauri-action produit un binaire non signé et le dit.
-          APPLE_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_P12 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          {
+            echo "APPLE_CERTIFICATE<<FIN_CERTIFICAT"; echo "$MAC_CERTIFICATE_P12"; echo "FIN_CERTIFICAT"
+            for v in APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+              echo "$v=${!v}"
+            done
+          } >> "$GITHUB_ENV"
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Windows — voir l'étape « Importer le certificat Windows » ci-dessus.
         with:
           args: --target ${{ matrix.target }} ${{ steps.winsign.outputs.config }}
-          tagName: ${{ github.ref_name }}
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: TRACE ${{ github.ref_name }}
           releaseDraft: true
           prerelease: false
@@ -110,6 +139,7 @@ jobs:
   # Le binaire de terminal n'est pas empaqueté par Tauri : il se publie seul.
   cli:
     name: CLI · ${{ matrix.target }}
+    needs: draft
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -140,3 +170,12 @@ jobs:
         with:
           name: trace-cli-${{ matrix.target }}
           path: trace-*.tar.gz
+      # Un artefact de CI expire, et n'est visible que des connectés : c'est à
+      # la release que le binaire doit s'attacher.
+      - name: Joindre à la release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" "trace-${{ matrix.target }}.tar.gz" --clobber
