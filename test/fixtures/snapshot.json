@@ -2806,5 +2806,11 @@
    "monthStart": 1788213600000,
    "monthEnd": 1790805600000
   }
- ]
+ ],
+ "prices": {
+  "readOn": "2026-12-19",
+  "ageDays": 0,
+  "stale": false
+ },
+ "machines": []
 }

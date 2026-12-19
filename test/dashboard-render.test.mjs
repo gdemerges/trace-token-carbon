@@ -51,6 +51,9 @@ async function mount({ locale = 'fr', mutate = () => {}, trace = {} } = {}) {
     setKey: async () => ({ ok: true }),
     openExternal: () => {},
     quit: () => {},
+    exportHistory: async () => ({ ok: true, filePath: '/x/h.json' }),
+    importHistory: async () => ({ ok: true, imported: { name: 'PC', requests: 3 } }),
+    removeMachine: async () => ({ ok: true }),
     ...trace,
   };
 
@@ -482,6 +485,90 @@ test('l’annonce de version s’affiche, s’ouvre et se masque', async () => {
     await ui.click('#update-dismiss');
     await ui.signal();
     assert.equal(ui.$('#update').hidden, true, 'masquée pour de bon');
+  } finally {
+    ui.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Tarifs et postes
+// ---------------------------------------------------------------------------
+
+test('la date des tarifs est affichée, et leur âge quand il compte', async () => {
+  const fresh = await mount();
+  try {
+    assert.match(fresh.$('.prices-note').textContent, /19 décembre 2026/);
+    assert.equal(fresh.$('.prices-note .c-hot'), null);
+  } finally {
+    fresh.restore();
+  }
+  const old = await mount({ mutate: (s) => { s.prices = { ...s.prices, ageDays: 75, stale: true }; } });
+  try {
+    assert.match(old.$('.prices-note .c-hot').textContent, /75 jours/);
+  } finally {
+    old.restore();
+  }
+});
+
+const HERE = { id: null, name: 'Mac', exportedAt: null, tokens: 10, requests: 1, costUSD: 1, costUnknown: false, gramsCO2e: 1 };
+const OTHER = { ...HERE, id: 'ab'.repeat(16), name: '<b>PC</b>', exportedAt: Date.UTC(2026, 11, 1) };
+
+test('la carte des postes n’existe qu’après un import', async () => {
+  const alone = await mount();
+  try {
+    assert.equal(cardOf(alone, 'Par poste'), undefined);
+  } finally {
+    alone.restore();
+  }
+  const both = await mount({ mutate: (s) => { s.machines = [HERE, OTHER]; } });
+  try {
+    const card = cardOf(both, 'Par poste');
+    assert.equal(card.querySelectorAll('tbody tr').length, 2);
+    assert.match(card.textContent, /<b>PC<\/b>/, 'un nom venu d’un fichier reste du texte');
+  } finally {
+    both.restore();
+  }
+});
+
+test('retirer un poste demande confirmation, puis le fait disparaître', async () => {
+  const removed = [];
+  let shot;
+  const ui = await mount({
+    mutate: (s) => { s.machines = [HERE, OTHER]; shot = s; },
+    trace: { removeMachine: async (id) => { removed.push(id); shot.machines = []; return { ok: true }; } },
+  });
+  try {
+    ui.window.HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+    await ui.click('#settings-btn');
+    const drop = () => ui.$('.machine button');
+    await ui.click(drop());
+    assert.deepEqual(removed, [], 'le premier clic ne retire rien');
+    await ui.signal();
+    assert.equal(drop().textContent, 'Confirmer le retrait', 'un cycle de fond n’efface pas la demande');
+    await ui.click(drop());
+    assert.deepEqual(removed, [OTHER.id]);
+    assert.equal(drop(), null);
+    assert.equal(cardOf(ui, 'Par poste'), undefined);
+  } finally {
+    ui.restore();
+  }
+});
+
+test('un import refusé dit pourquoi', async () => {
+  const sent = [];
+  const ui = await mount({
+    trace: { importHistory: async (text) => { sent.push(text); return { ok: false, error: 'fichier illisible' }; } },
+  });
+  try {
+    ui.window.HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+    await ui.click('#settings-btn');
+    const input = ui.$('#machines-file');
+    Object.defineProperty(input, 'files', { value: [{ text: async () => '{}' }] });
+    input.dispatchEvent(new ui.window.Event('change'));
+    await settle();
+    assert.deepEqual(sent, ['{}']);
+    assert.equal(ui.$('#machines-msg').textContent, 'fichier illisible');
+    assert.ok(ui.$('#machines-msg').classList.contains('c-hot'));
   } finally {
     ui.restore();
   }
