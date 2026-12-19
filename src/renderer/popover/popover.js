@@ -54,7 +54,7 @@ function renderWindow(g) {
 
   // Sans échelle, pas de barre : vide, elle se lirait « 0 % ».
   if (g.percent != null) {
-    requestAnimationFrame(() => gauge(row.querySelector('.bar'), g.percent, { height: 8, approximate: g.approximate, label: g.fullLabel || g.label }));
+    requestAnimationFrame(() => gauge(row.querySelector('.bar'), g.percent, { height: 12, approximate: g.approximate, label: g.fullLabel || g.label }));
   }
   return row;
 }

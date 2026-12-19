@@ -77,20 +77,26 @@ function renderHero() {
   const c = tot.carbon.gramsCO2e;
   const chip = (v) => (tr.significant && v != null ? trendChip(v, true) : '');
 
+  // Les trois grandeurs mesurées choisissent ce que trace le graphique qui les
+  // prolonge ; l'énergie, qui n'a pas de série, reste une simple lecture.
+  const fig = (key, label, value, trend, detail) => {
+    const inner = `<span class="legend">${esc(label)}</span>
+      <span class="v"><span class="num ${key ? `c-${key}` : ''}">${value}</span>${trend}</span>
+      <span class="x faint num">${detail}</span>`;
+    return key
+      ? `<button type="button" class="fig m-${key}" data-metric="${key}" data-keep="seg-${key}" aria-pressed="${metric === key}">${inner}</button>`
+      : `<div class="fig">${inner}</div>`;
+  };
   // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
-  $('#figures').innerHTML = `
-    <div class="fig"><div class="legend">${esc(t('hero.tokens'))}</div>
-      <div class="v"><span class="num c-tokens">${tokens(tot.tokens.total)}</span>${chip(tr.tokens)}</div>
-      <div class="x faint num">${esc(t('hero.requests', { n: nf(tot.requests) }))}</div></div>
-    <div class="fig"><div class="legend">${esc(t('hero.cost'))}</div>
-      <div class="v"><span class="num c-cost">${usd(tot.costUSD)}</span>${chip(tr.cost)}</div>
-      <div class="x faint num">${esc(t('hero.cacheSaved', { amount: usd(tot.cacheSavingsUSD) }))}</div></div>
-    <div class="fig"><div class="legend">${esc(t('hero.carbon'))}</div>
-      <div class="v"><span class="num c-carbon">${co2(c.mid)}</span>${chip(tr.carbon)}</div>
-      <div class="x faint num">${co2(c.min)} – ${co2(c.max)}</div></div>
-    <div class="fig"><div class="legend">${esc(t('hero.energy'))}</div>
-      <div class="v"><span class="num">${energy(tot.carbon.energyWh.mid)}</span></div>
-      <div class="x faint num">${energy(tot.carbon.energyWh.min)} – ${energy(tot.carbon.energyWh.max)}</div></div>`;
+  $('#figures').innerHTML = [
+    fig('tokens', t('hero.tokens'), tokens(tot.tokens.total), chip(tr.tokens), esc(t('hero.requests', { n: nf(tot.requests) }))),
+    fig('cost', t('hero.cost'), usd(tot.costUSD), chip(tr.cost), esc(t('hero.cacheSaved', { amount: usd(tot.cacheSavingsUSD) }))),
+    fig('carbon', t('hero.carbon'), co2(c.mid), chip(tr.carbon), `${co2(c.min)} – ${co2(c.max)}`),
+    fig(null, t('hero.energy'), energy(tot.carbon.energyWh.mid), '', `${energy(tot.carbon.energyWh.min)} – ${energy(tot.carbon.energyWh.max)}`),
+  ].join('');
+  for (const b of document.querySelectorAll('#figures [data-metric]')) {
+    b.onclick = () => { metric = b.dataset.metric; chartActive = null; render(); };
+  }
   for (const el of document.querySelectorAll('#figures .trend')) el.title = t('hero.versus');
 }
 
@@ -193,7 +199,7 @@ function renderGauges() {
       row.innerHTML = `<div class="win-top">
           <span class="wname">${esc(g.label)}</span>
           <span class="val num ${known ? '' : 'unscaled'} ${g.percent >= 85 ? 'c-hot' : ''}${g.approximate ? ' faint' : ''}">${shown}</span>
-        </div>${known ? '<div class="bar"></div>' : ''}
+        </div>${known ? '<div class="bar"></div><div class="scale faint num" aria-hidden="true"><i>0</i><i>25</i><i>50</i><i>75</i><i>100</i></div>' : ''}
         <div class="win-meta faint"><span>${esc(timingLabel(g))}</span>${
           projectionLabel(g) ? `<span class="proj c-hot">${esc(t('gauge.atThisPace', { label: projectionLabel(g) }))}</span>` : ''
         }${block.origin || (!known && g.calibratable) ? '' : `<span>${esc(originLabel(g))}</span>`
@@ -202,7 +208,7 @@ function renderGauges() {
       b.lastElementChild.appendChild(row);
       if (known) {
         requestAnimationFrame(() =>
-          gauge(row.querySelector('.bar'), g.percent, { height: 10, approximate: g.approximate, label: g.fullLabel || g.label }));
+          gauge(row.querySelector('.bar'), g.percent, { height: 14, approximate: g.approximate, label: g.fullLabel || g.label }));
       }
       const calibBtn = row.querySelector('.calib');
       if (calibBtn) calibBtn.onclick = () => openCalibration(row, g);
@@ -276,7 +282,7 @@ function openCalibration(row, g) {
  * tout aussi parlant.
  */
 function consumptionCard() {
-  const s = card('span-12 chart', t('consumption.title'));
+  const s = card('span-12 chart', t('consumption.title'), esc(t(`metric.${metric}`)));
 
   const seg = (options, current, onPick) => {
     const el = document.createElement('div');
@@ -297,7 +303,6 @@ function consumptionCard() {
   const controls = document.createElement('div');
   controls.className = 'card-controls';
   controls.appendChild(seg([['day', t('consumption.byDay')], ['hour', t('consumption.byHour')]], grain, (k) => { grain = k; }));
-  controls.appendChild(seg([['tokens', t('metric.tokens')], ['cost', t('metric.cost')], ['carbon', t('metric.carbon')]], metric, (k) => { metric = k; }));
   // À côté du titre et non dedans : un titre qui contient des boutons se lit
   // en entier à chaque saut d'un lecteur d'écran.
   const bar = document.createElement('div');
@@ -412,7 +417,7 @@ const longDate = (iso) => {
 };
 
 function modelsCard() {
-  const s = card('span-7', t('models.title'));
+  const s = card('', t('models.title'));
   const total = snap.report.totals.tokens.total || 1;
   const rows = snap.report.byModel.map((g) => {
     const m = g.models[0];
@@ -437,19 +442,22 @@ function modelsCard() {
 }
 
 function breakdownCard() {
-  const s = card('span-5', t('breakdown.title'), esc(t('breakdown.aside')));
+  const s = card('', t('breakdown.title'), esc(t('breakdown.aside')));
   const tok = snap.report.totals.tokens;
   const parts = [
-    { label: t('breakdown.cacheRead'), value: tok.cacheRead, color: 'var(--ink-faint)' },
-    { label: t('breakdown.cacheWrite'), value: tok.cacheWrite, color: 'var(--cost)' },
-    { label: t('breakdown.input'), value: tok.input, color: 'var(--carbon)' },
-    { label: t('breakdown.output'), value: tok.output, color: 'var(--tokens)' },
+    // Ce sont tous des tokens : l'ambre, en quatre intensités. Le bleu dirait
+    // « argent » et la sarcelle « CO₂e ».
+    { label: t('breakdown.cacheRead'), value: tok.cacheRead, shade: 0.3 },
+    { label: t('breakdown.cacheWrite'), value: tok.cacheWrite, shade: 0.5 },
+    { label: t('breakdown.input'), value: tok.input, shade: 0.75 },
+    { label: t('breakdown.output'), value: tok.output, shade: 1 },
   ];
   const total = parts.reduce((a, p) => a + p.value, 0) || 1;
 
   // eslint-disable-next-line no-unsanitized/method -- audité : balisage voulu du catalogue embarqué, paramètres numériques formatés
-  s.insertAdjacentHTML('beforeend', `<table><tbody>${parts.map((p) => `<tr>
-      <td><div class="name-cell"><i class="swatch" style="background:${p.color}"></i><span>${esc(p.label)}</span></div></td>
+  s.insertAdjacentHTML('beforeend', `<div class="share-bar" aria-hidden="true">${parts.map((p) => `<i style="flex-grow:${p.value / total};opacity:${p.shade}"></i>`).join('')}</div>
+    <table><tbody>${parts.map((p) => `<tr>
+      <td><div class="name-cell"><i class="swatch" style="background:var(--tokens);opacity:${p.shade}"></i><span>${esc(p.label)}</span></div></td>
       <td class="num">${tokens(p.value)}</td>
       <td class="num faint">${pct((p.value / total) * 100, 1)}</td></tr>`).join('')}</tbody></table>
     <div class="note" style="margin-top:11px">${t('breakdown.note', {
@@ -475,7 +483,7 @@ function subagentsBlock() {
   const share = a.share * 100;
   const cost = a.costUnknown && !a.costUSD ? '—' : usd(a.costUSD);
   // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
-  el.innerHTML = `<div class="sens-head">${esc(t('breakdown.subagents'))}</div>${some
+  el.innerHTML = `<h3>${esc(t('breakdown.subagents'))}</h3>${some
     ? `<div class="sub-line"><span>${esc(t('breakdown.subagentsShare', { pct: pct(share, share < 10 ? 1 : 0) }))}</span></div>
        <div class="track"><i style="width:${Math.min(100, Math.max(0.5, share))}%"></i></div>
        <div class="faint num sub-detail">${esc(t('breakdown.subagentsDetail', { tokens: tokens(a.tokens.total), n: nf(a.requests), cost }))}</div>`
@@ -526,7 +534,7 @@ function subscriptionCard() {
 }
 
 function projectsCard() {
-  const s = card('span-7', t('projects.title'));
+  const s = card('', t('projects.title'));
   const total = snap.report.totals.tokens.total || 1;
   const rows = snap.report.byProject.slice(0, 10).map((p) => `<tr>
       <td><div class="name-cell"><span>${esc(p.key)}</span></div></td>
@@ -547,38 +555,38 @@ function carbonCard() {
   const c = snap.report.totals.carbon;
   const g = c.gramsCO2e;
 
-  const host = document.createElement('div');
-  s.appendChild(host);
-  requestAnimationFrame(() => rangeBar(host, g.min, g.mid, g.max, g.max));
+  const grid = document.createElement('div');
+  grid.className = 'carbon-grid';
+  const left = document.createElement('div');
+  const right = document.createElement('div');
+  grid.append(left, right);
+  s.appendChild(grid);
 
+  left.appendChild(rangeBar(g.min, g.mid, g.max, co2));
   // eslint-disable-next-line no-unsanitized/method -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
-  s.insertAdjacentHTML('beforeend', `
-    <div style="display:flex;justify-content:space-between;margin-top:5px;font-size:11px" class="faint num">
-      <span>${co2(g.min)}</span><span>${esc(t('carbon.median', { amount: co2(g.mid) }))}</span><span>${co2(g.max)}</span></div>
-    <div class="equivs">${snap.report.totals.equivalents.slice(0, 4).map((e) => `
-      <div class="equiv"><div style="font-size:14px">${esc(e.icon)}</div>
-        <div class="n num">${nf(e.amount, e.amount < 10 ? 1 : 0)}</div>
-        <div class="l faint">${esc(e.label)}</div></div>`).join('')}</div>`);
+  left.insertAdjacentHTML('beforeend', `
+    <h3>${esc(t('carbon.equivalents'))}</h3>
+    <dl class="equivs">${snap.report.totals.equivalents.slice(0, 4).map((e) => `
+      <div><dt class="num">${nf(e.amount, e.amount < 10 ? 1 : 0)}</dt><dd>${esc(e.label)}</dd></div>`).join('')}</dl>`);
 
   // L'eau ne se déduit pas du carbone : elle dépend du refroidissement du site
   // ET du mix électrique. Un bilan qui n'en parle pas laisse croire que le
   // carbone est le seul impact du calcul, ce qui est faux.
   if (c.waterL && c.waterL.mid > 0) {
-    s.insertAdjacentHTML('beforeend', `
-      <div class="sens-head">${esc(t('carbon.water'))}</div>
+    left.insertAdjacentHTML('beforeend', `
+      <h3>${esc(t('carbon.water'))}</h3>
       <div class="water-line">
-        <span class="num" style="font-size:14px;font-weight:600">${water(c.waterL.mid)}</span>
+        <span class="num v">${water(c.waterL.mid)}</span>
         <span class="faint num">${water(c.waterL.min)} – ${water(c.waterL.max)}</span>
-        <span class="faint">${esc(t('carbon.waterNote'))}</span>
-      </div>`);
+      </div>
+      <div class="note legend">${esc(t('carbon.waterNote'))}</div>`);
   }
 
-  s.appendChild(sensitivityBlock());
-  s.appendChild(uncertaintyBlock());
+  right.append(sensitivityBlock(), uncertaintyBlock());
 
   // eslint-disable-next-line no-unsanitized/method -- audité : balisage voulu du catalogue embarqué, paramètres numériques formatés
   s.insertAdjacentHTML('beforeend', `
-    <div class="note" style="margin-top:13px;max-width:78ch">
+    <div class="note method">
       ${t('carbon.method')}
       <code>${esc((snap.config.carbon || {}).gridKey || 'us-average')}</code>${esc(t('carbon.gridEditable'))}
     </div>`);
@@ -602,7 +610,7 @@ function sensitivityBlock() {
   const current = (snap.config.carbon || {}).gridKey || 'us-average';
 
   // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
-  wrap.innerHTML = `<div class="sens-head">${esc(t('carbon.elsewhere'))}</div>
+  wrap.innerHTML = `<h3>${esc(t('carbon.elsewhere'))}</h3>
     ${rows.map((r) => `
       <div class="sens${r.key === current ? ' on' : ''}">
         <span class="l">${esc(r.label)}</span>
@@ -629,7 +637,7 @@ function uncertaintyBlock() {
 
   const scale = Math.max(...levers.map((l) => l.ratio)) || 1;
   // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
-  wrap.innerHTML = `<div class="sens-head">${esc(t('carbon.uncertainty'))}</div>
+  wrap.innerHTML = `<h3>${esc(t('carbon.uncertainty'))}</h3>
     ${levers.map((l) => `
       <div class="lever" title="${esc(l.note)}">
         <span class="l">${esc(l.label)}</span>
@@ -697,12 +705,12 @@ function methodologyCard() {
 }
 
 function sourcesCard() {
-  const s = card('span-5', t('sources.title'));
+  const s = card('', t('sources.title'));
   const wrap = document.createElement('div');
   for (const src of snap.sources) {
     const color = src.error ? 'var(--hot)'
-      : src.eventsInRange || src.quota ? 'var(--carbon)'
-      : src.available ? 'var(--tokens)' : 'var(--rule)';
+      : src.eventsInRange || src.quota ? 'var(--ink)'
+      : src.available ? 'var(--ink-faint)' : 'var(--rule)';
     const detail = src.error
       || (src.quota ? t('sources.windows', { n: src.quota })
       : src.eventsInRange ? t('sources.requests', { n: nf(src.eventsInRange) })
@@ -713,8 +721,8 @@ function sourcesCard() {
     // eslint-disable-next-line no-unsanitized/method -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
     wrap.insertAdjacentHTML('beforeend', `<div class="src">
         ${providerMark(provider, 13)}
-        <i class="dot" style="background:${color}"></i>
-        <div class="info"><div>${esc(src.label)}</div><div class="sub">${esc(detail)}</div></div>
+        <div class="info"><div>${esc(src.label)}</div>
+          <div class="sub"><i class="dot" style="background:${color}"></i>${esc(detail)}</div></div>
         <span class="count num faint" title="${esc(t('sources.indexed'))}">${src.events ? nf(src.events) : ''}</span></div>`);
   }
   s.appendChild(wrap);
@@ -740,7 +748,7 @@ function reconciliationCard() {
   const rows = snap.report.reconciliation || [];
   if (!rows.length) return null;
 
-  const s = card('span-5', t('recon.title'), esc(t('recon.aside')));
+  const s = card('', t('recon.title'), esc(t('recon.aside')));
   for (const r of rows) {
     const dir = r.deltaPct >= 0 ? t('recon.more') : t('recon.less');
     const ecart = Math.abs(r.deltaPct);
@@ -868,10 +876,18 @@ function renderCards() {
   if (budget && subscription) for (const c of [budget, subscription]) c.classList.replace('span-12', 'span-6');
   const projects = projectsCard();
   const recon = reconciliationCard();
-  if (recon) projects.classList.add('tall');
 
-  const cards = [consumptionCard(), budget, subscription, modelsCard(), breakdownCard(), projects,
-                 recon, sourcesCard(), carbonCard(), methodologyCard()];
+  // Deux colonnes qui s'empilent chacune pour soi : alignées rangée par rangée,
+  // la plus courte des deux cartes traînait un grand vide.
+  const column = (cls, ...items) => {
+    const el = document.createElement('div');
+    el.className = `col ${cls}`;
+    el.append(...items.filter(Boolean));
+    return el;
+  };
+  const cards = [consumptionCard(), budget, subscription,
+                 column('wide', modelsCard(), projects), column('narrow', breakdownCard(), recon, sourcesCard()),
+                 carbonCard(), methodologyCard()];
   // D'un seul geste : vider puis remplir faisait remonter la page de qui
   // lisait plus bas.
   main.replaceChildren(...cards.filter(Boolean));

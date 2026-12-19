@@ -8,6 +8,10 @@
  */
 
 const NS = 'http://www.w3.org/2000/svg';
+
+/** Occupation à partir de laquelle une jauge passe au rouge, en pour cent. */
+const REDLINE = 85;
+
 const el = (tag, attrs = {}) => {
   const n = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v);
@@ -18,6 +22,9 @@ const el = (tag, attrs = {}) => {
  * Jauge à segments, dans l'esprit d'un VU-mètre : le remplissage est discret
  * et gradué, jamais une barre lisse à coins arrondis. On lit un niveau, on ne
  * regarde pas un chargement.
+ *
+ * La zone rouge est peinte d'avance, comme sur un cadran : on voit la distance
+ * qui en sépare, pas seulement qu'on y est entré.
  */
 export function gauge(container, percent, opts = {}) {
   const w0 = opts.width || container.clientWidth || 340;
@@ -33,12 +40,13 @@ export function gauge(container, percent, opts = {}) {
   svg.setAttribute('aria-label', `${opts.label ? `${opts.label} : ` : ''}${Math.round(percent || 0)} %`);
 
   const filled = percent == null ? 0 : (percent / 100) * segments;
-  // Au-delà de 85 % la teinte bascule : le dépassement se voit sans lire.
-  const color = percent != null && percent >= 85 ? 'var(--hot)' : opts.color || 'var(--tokens)';
+  // Au-delà du seuil la teinte bascule : le dépassement se voit sans lire.
+  const color = percent != null && percent >= REDLINE ? 'var(--hot)' : opts.color || 'var(--tokens)';
 
   for (let i = 0; i < segments; i++) {
     const full = i < Math.floor(filled);
     const partial = !full && i < filled;
+    const red = (i / segments) * 100 >= REDLINE;
     // Sur une échelle approximative, un segment sur deux est évidé : la jauge
     // reste lisible mais annonce visuellement qu'elle n'est pas une mesure.
     const hollow = opts.approximate && full && i % 2 === 1;
@@ -49,27 +57,10 @@ export function gauge(container, percent, opts = {}) {
         width: segW,
         height: hollow ? h * 0.4 : h,
         rx: 1,
-        fill: full ? color : partial ? color : 'var(--rule)',
-        opacity: full ? (hollow ? 0.5 : 1) : partial ? 0.45 : 1,
+        fill: full || partial ? color : red ? 'var(--hot)' : 'var(--rule)',
+        opacity: full ? (hollow ? 0.5 : 1) : partial ? 0.45 : red ? 0.32 : 0.8,
       })
     );
-  }
-  container.replaceChildren(svg);
-}
-
-/** Barres horizontales empilées — répartition d'un total entre catégories. */
-export function stackedBar(container, parts, opts = {}) {
-  const total = parts.reduce((s, p) => s + p.value, 0) || 1;
-  const h = opts.height || 8;
-  const svg = el('svg', { viewBox: `0 0 100 ${h}`, width: '100%', height: h, preserveAspectRatio: 'none' });
-  let x = 0;
-  for (const p of parts) {
-    const wpc = (p.value / total) * 100;
-    if (wpc <= 0) continue;
-    const r = el('rect', { x, y: 0, width: Math.max(wpc - 0.3, 0.4), height: h, rx: 1, fill: p.color });
-    r.appendChild(el('title')).textContent = `${p.label} — ${Math.round(wpc)} %`;
-    svg.appendChild(r);
-    x += wpc;
   }
   container.replaceChildren(svg);
 }
@@ -257,12 +248,23 @@ export function barChart(container, data, opts) {
  * Indispensable pour le carbone, dont les bornes couvrent un ordre de
  * grandeur — afficher un point unique laisserait croire à une mesure.
  */
-export function rangeBar(container, min, mid, max, scaleMax, color = 'var(--carbon)') {
-  const h = 14;
-  const svg = el('svg', { viewBox: `0 0 100 ${h}`, width: '100%', height: h, preserveAspectRatio: 'none' });
-  const s = (v) => Math.max(0, Math.min(100, (v / (scaleMax || max || 1)) * 100));
-  svg.appendChild(el('rect', { x: 0, y: h / 2 - 1, width: 100, height: 2, fill: 'var(--rule)' }));
-  svg.appendChild(el('rect', { x: s(min), y: h / 2 - 3, width: Math.max(0.6, s(max) - s(min)), height: 6, rx: 1, fill: color, opacity: 0.35 }));
-  svg.appendChild(el('rect', { x: Math.min(99, s(mid)), y: 1, width: 1.4, height: h - 2, fill: color }));
-  container.replaceChildren(svg);
+export function rangeBar(min, mid, max, format) {
+  const at = (v) => Math.max(0, Math.min(100, (v / (max || 1)) * 100));
+  const el = document.createElement('div');
+  el.className = 'range';
+  const part = (cls, text, style) => {
+    const n = document.createElement('div');
+    n.className = cls;
+    n.textContent = text;
+    Object.assign(n.style, style);
+    el.appendChild(n);
+  };
+  // La valeur centrale au-dessus, les bornes dessous, chacune à l'aplomb de sa
+  // position : une étiquette centrée sous un repère décalé se contredit.
+  part('range-mid num', format(mid), { left: `${at(mid)}%` });
+  part('range-span', '', { left: `${at(min)}%`, width: `${100 - at(min)}%` });
+  part('range-mark', '', { left: `${at(mid)}%` });
+  part('range-min num', format(min), { left: `${at(min)}%` });
+  part('range-max num', format(max), {});
+  return el;
 }

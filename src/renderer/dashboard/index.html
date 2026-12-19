@@ -24,17 +24,17 @@
     backdrop-filter: saturate(160%) blur(14px);
     border-bottom: 1px solid var(--rule-soft);
   }
-  .topbar .wordmark { font-size: 11.5px; font-weight: 700; letter-spacing: 0.22em; }
+  .topbar .wordmark { font-size: 13px; font-weight: 700; letter-spacing: 0.1em; }
   /* macOS : la barre de titre est transparente, ses feux flottent ici. */
   .mac .topbar { padding-left: 84px; }
   .topbar .legend { white-space: nowrap; }
   @media (max-width: 960px) { #horizon { display: none; } }
   .spacer { margin-left: auto; }
 
-  .seg { display: flex; border: 1px solid var(--rule); border-radius: 5px; overflow: hidden; }
-  .seg button { padding: 4px 10px; font-size: 11px; border-right: 1px solid var(--rule); color: var(--ink-dim); }
-  .seg button:last-child { border-right: 0; }
-  .seg button[aria-pressed="true"] { background: var(--panel-hi); color: var(--ink); font-weight: 600; }
+  .seg { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--panel-hi); }
+  .seg button { padding: 3px 10px; font-size: 12px; border-radius: 5px; color: var(--ink-dim); }
+  .seg button:hover { color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 16%, transparent); color: var(--ink); font-weight: 600; }
 
   .icon-btn { width: 28px; height: 28px; border: 1px solid var(--rule); border-radius: 5px; display: grid; place-items: center; }
   .icon-btn:hover, .menu-btn:hover { background: var(--panel-hi); }
@@ -58,21 +58,31 @@
 
   /* Le héros : les cadrans d'abord, pleine largeur et sans carte, puis les
      compteurs de la période. */
-  .hero { border-bottom: 1px solid var(--rule-soft); overflow-anchor: none; }
-  .hero-gauges { display: flex; flex-wrap: wrap; gap: 20px 44px; padding: 18px 22px 20px; }
+  .hero { overflow-anchor: none; }
+  /* Un bandeau à part, d'un bord à l'autre : les limites disent où l'on en est
+     maintenant, tout ce qui suit décrit la période choisie. */
+  .hero-gauges { display: flex; flex-wrap: wrap; gap: 24px 48px; padding: 22px 24px 24px; margin-bottom: 28px;
+                 background: var(--panel); border-bottom: 1px solid var(--rule); }
   .hero-gauges:empty { display: none; }
   .hero-gauges > .live-warn { flex-basis: 100%; }
-  .hero-figures { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--rule-soft); }
+
+  /* Les compteurs sont les onglets du graphique : celui qu'on trace fait
+     corps avec le panneau qui le prolonge. */
+  .hero-figures { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0 24px; }
   .hero-figures[hidden] { display: none; }
-  .fig { padding: 13px 22px 15px; border-right: 1px solid var(--rule-soft); min-width: 0; }
-  .fig:last-child { border-right: 0; }
-  .fig .v { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; margin: 4px 0 2px;
-            font-size: 24px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
-  .fig .x { font-size: 11px; }
-  .trend { font-size: 11px; font-weight: 600; letter-spacing: 0; white-space: nowrap; }
+  .fig { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 13px 18px 15px;
+         text-align: left; line-height: 1.45; border-top: 3px solid transparent; border-radius: var(--r) var(--r) 0 0; }
+  button.fig:hover { background: color-mix(in srgb, var(--panel) 55%, transparent); }
+  button.fig[aria-pressed="true"] { background: var(--panel); border-top-color: currentColor; }
+  button.fig:focus-visible { outline-offset: -3px; border-radius: var(--r) var(--r) 0 0; }
+  .fig.m-tokens { color: var(--tokens); } .fig.m-cost { color: var(--cost); } .fig.m-carbon { color: var(--carbon); }
+  .fig .v { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; margin: 2px 0;
+            font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+  .fig .x { font-size: 12px; }
+  .trend { font-size: 12px; font-weight: 600; letter-spacing: 0; white-space: nowrap; }
 
   .budget-line { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
-  .budget-line .mark { align-self: center; }
+  .budget-line .mark { align-self: baseline; transform: translateY(2px); }
   .budget-line .pname { font-weight: 600; }
   .budget-line .v { font-size: 22px; font-weight: 600; }
   .note .verdict { color: var(--ink); }
@@ -84,7 +94,7 @@
   .subscription + .note { margin-top: 6px; }
 
   main {
-    padding: 20px 22px 40px; display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr);
+    padding: 0 24px 40px; display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr);
     /* Les graphes se dessinent en `requestAnimationFrame` : sans cela,
        l'ancrage de défilement de Chromium fait sauter la vue au moment où la
        hauteur des cartes se fige, et la page s'ouvre au milieu. */
@@ -93,16 +103,21 @@
   /* `.card` pose la valeur par défaut sans sélecteur d'élément : sinon
      `section.card` (0,1,1) l'emporterait sur `.span-5` (0,1,0) et toute la
      grille retomberait en pleine largeur. */
-  .card { grid-column: span 12; padding: 15px 16px 16px; }
-  .card h2 { font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase;
-               color: var(--ink-faint); margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
-  .card h2 .aside { margin-left: auto; font-weight: 500; letter-spacing: 0.02em; text-transform: none; }
+  .card { grid-column: span 12; padding: 18px 20px 20px; }
+  .card.chart { border-top-left-radius: 0; }
+  .card h2 { font-size: 15px; font-weight: 600; margin: 0 0 14px; display: flex; align-items: baseline; gap: 8px; }
+  .card h2 .aside { margin-left: auto; font-size: 12px; font-weight: 400; }
+  .card.chart h2 .aside { margin-left: 0; }
+  .card h3 { font-size: 13px; font-weight: 600; margin: 22px 0 8px; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .col.wide { grid-column: span 7; } .col.narrow { grid-column: span 5; }
+  .col > :last-child { flex: 1; }
   .card-head { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-bottom: 14px; }
   .card-head h2 { margin: 0; }
   .card-controls { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
-  .chart-host { position: relative; height: 220px; border-radius: 3px; }
-  .chart-host .tick { font: 11px var(--font-mono); fill: var(--ink-faint); }
-  .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font-size: 11px; color: var(--ink-dim); }
+  .chart-host { position: relative; height: 240px; border-radius: 3px; }
+  .chart-host .tick { font: 11px var(--font-ui); font-variant-numeric: tabular-nums; fill: var(--ink-faint); }
+  .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font-size: 12px; color: var(--ink-dim); }
   .chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
   .tip { position: absolute; top: 6px; z-index: 5; min-width: 170px; padding: 8px 10px; pointer-events: none;
          background: var(--panel-hi); border: 1px solid var(--rule); border-radius: 6px;
@@ -113,20 +128,15 @@
   .tip-head { font-weight: 600; }
   .tip-row { margin-top: 4px; color: var(--ink-dim); }
   .tip-foot { margin-top: 5px; color: var(--ink-faint); }
-  .card.span-6 { grid-column: span 6; } .card.span-7 { grid-column: span 7; }
-  .card.span-5 { grid-column: span 5; } .card.span-4 { grid-column: span 4; } .card.span-8 { grid-column: span 8; }
-  /* Deux cartes courtes en regard d'une longue. */
-  .card.tall { grid-row: span 2; }
+  .card.span-6 { grid-column: span 6; }
   @media (max-width: 980px) {
-    .card.span-6, .card.span-7, .card.span-5, .card.span-4, .card.span-8 { grid-column: span 12; }
-    .card.tall { grid-row: auto; }
-    .hero-figures { grid-template-columns: repeat(2, 1fr); }
-    .fig:nth-child(2) { border-right: 0; }
-    .fig:nth-child(n+3) { border-top: 1px solid var(--rule-soft); }
+    .card.span-6, .col.wide, .col.narrow { grid-column: span 12; }
+    .fig { padding: 11px 12px 13px; }
+    .fig .v { font-size: 22px; }
   }
 
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; text-transform: uppercase; color: var(--ink-faint);
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { font-size: 12px; font-weight: 400; white-space: nowrap; color: var(--ink-faint);
        text-align: right; padding: 0 0 7px 12px; border-bottom: 1px solid var(--rule-soft); }
   td { padding: 7px 0 7px 12px; border-bottom: 1px solid var(--rule-soft); text-align: right; }
   td.num { white-space: nowrap; }
@@ -144,15 +154,18 @@
   /* Un bloc par produit : la marque et le nom n'apparaissent qu'une fois. */
   .block { flex: 1 1 300px; min-width: 0; }
   .block-head { display: flex; align-items: center; gap: 8px; margin-bottom: 11px; }
-  .block-head .pname { margin: 0; font-size: 13px; font-weight: 600; }
-  .block-head .origin { margin-left: auto; font-size: 11px; text-align: right; }
+  .block-head .pname { margin: 0; font-size: 15px; font-weight: 600; }
+  .block-head .origin { margin-left: auto; font-size: 12px; text-align: right; }
   .wins { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 16px 28px; }
 
   .win-top { display: flex; align-items: baseline; gap: 8px; min-height: 24px; margin-bottom: 6px; }
-  .win-top .wname { font-size: 12px; color: var(--ink-dim); }
-  .win-top .val { margin-left: auto; font-size: 20px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+  .win-top .wname { font-size: 13px; color: var(--ink-dim); }
+  .win-top .val { margin-left: auto; font-size: 28px; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
   .win-top .val.unscaled { font-size: 13px; letter-spacing: 0; color: var(--ink-dim); }
-  .win-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 6px; font-size: 11px; }
+  .scale { display: flex; justify-content: space-between; margin-top: 3px; font-size: 10.5px; line-height: 1.2; }
+  .scale i { width: 0; display: flex; justify-content: center; font-style: normal; }
+  .scale i:first-child { justify-content: flex-start; } .scale i:last-child { justify-content: flex-end; }
+  .win-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 6px; font-size: 12px; }
   /* La trajectoire n'est pas une mention de service : c'est la seule ligne
      qui parle du futur, elle se distingue du reste de la méta. */
   .win-meta .proj { font-weight: 600; }
@@ -177,47 +190,69 @@
   .calib-form .btn { padding: 3px 9px; font-size: 11px; }
   .calib-msg { flex-basis: 100%; font-size: 11px; }
 
-  .equivs { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 9px; margin-top: 13px; }
-  .equiv { background: var(--panel-hi); border-radius: 5px; padding: 9px 10px; }
-  .equiv .n { font-size: 14px; font-weight: 600; margin-top: 3px; }
-  .equiv .l { font-size: 11px; line-height: 1.3; }
+  .share-bar { display: flex; gap: 2px; height: 14px; margin-bottom: 8px; }
+  .share-bar i { flex: 0 1 0; min-width: 3px; background: var(--tokens); border-radius: 1px; }
+
+  .carbon-grid { display: grid; grid-template-columns: 5fr 6fr; gap: 0 44px; }
+  .carbon-grid > div { min-width: 0; }
+  .carbon-grid > div:last-child > div:first-child h3 { margin-top: 0; }
+  @media (max-width: 860px) {
+    .carbon-grid { grid-template-columns: 1fr; }
+    .carbon-grid > div:last-child > div:first-child h3 { margin-top: 22px; }
+  }
+
+  /* La fourchette : un segment entre les bornes, un repère sur la valeur
+     centrale. L'axe part de zéro. */
+  .range { position: relative; height: 74px; }
+  .range::before { content: ''; position: absolute; inset: 43px 0 auto; height: 2px; background: var(--rule); }
+  .range > * { position: absolute; }
+  .range-mid { top: 0; font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; color: var(--carbon);
+               transform: translateX(-50%); white-space: nowrap; }
+  .range-span { top: 39px; height: 10px; border-radius: 2px; background: var(--carbon); opacity: 0.4; }
+  .range-mark { top: 35px; width: 3px; height: 18px; margin-left: -1.5px; border-radius: 1px; background: var(--carbon); }
+  .range-min, .range-max { top: 55px; font-size: 12px; color: var(--ink-faint); }
+  .range-max { right: 0; }
+
+  .equivs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; margin: 0; }
+  .equivs dt { font-size: 17px; font-weight: 600; line-height: 1.3; }
+  .equivs dd { margin: 0; font-size: 12px; color: var(--ink-faint); }
 
   /* Analyse de sensibilité et décomposition de l'incertitude : des lignes,
      pas un graphique. On compare quatre à cinq valeurs sur une même échelle —
      une barre alignée se lit plus vite qu'un axe. */
-  .sens-head { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
-               color: var(--ink-dim); margin: 15px 0 7px; }
-  .sens, .lever { display: grid; align-items: center; gap: 9px; padding: 3px 0; font-size: 11.5px; }
-  .sens { grid-template-columns: minmax(96px, 1.1fr) 76px minmax(60px, 2fr) 62px 56px; }
+  .sens, .lever { display: grid; align-items: center; gap: 10px; padding: 4px 0; font-size: 12.5px; }
+  .sens { grid-template-columns: minmax(128px, 1.3fr) 70px minmax(50px, 1.6fr) 54px 48px; }
   .lever { grid-template-columns: minmax(120px, 1.2fr) minmax(60px, 2fr) 46px; }
-  .sens .i, .sens .r, .sens .v, .lever .v { text-align: right; font-size: 11px; }
+  .sens .i, .sens .r, .sens .v, .lever .v { text-align: right; font-size: 12px; }
   .sens.on .l, .sens.on .v { color: var(--ink); font-weight: 600; }
   .sens .track, .lever .track { height: 5px; background: var(--panel-hi); border-radius: 3px; overflow: hidden; }
   .sens .track i, .lever .track i { display: block; height: 100%; background: var(--carbon); opacity: 0.55; border-radius: 3px; }
   .sens.on .track i { opacity: 1; }
-  .lever .track i { background: var(--hot); opacity: 0.5; }
+  /* Une incertitude n'est pas une alerte : pas de rouge ici. */
+  .lever .track i { background: var(--ink-faint); opacity: 0.8; }
   .lever { cursor: help; }
 
   .subagents { margin-top: 14px; padding-top: 1px; border-top: 1px solid var(--rule-soft); }
-  .subagents .sens-head { margin-top: 12px; }
+  .subagents h3 { margin-top: 14px; }
   .sub-line { font-weight: 600; }
-  .sub-detail { font-size: 11px; }
+  .sub-detail { font-size: 12px; }
   .subagents .track { height: 5px; margin: 7px 0; background: var(--panel-hi); border-radius: 3px; overflow: hidden; }
   .subagents .track i { display: block; height: 100%; background: var(--tokens); border-radius: 3px; }
 
-  .water-line { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 11px; }
+  .water-line { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+  .water-line .v { font-size: 17px; font-weight: 600; }
+  .note.method { margin-top: 22px; max-width: 92ch; }
 
   /* Le bandeau des sources non figées : une réserve, pas une erreur. Ton
      neutre, donc — le rouge dirait « panne » là où il faut lire « à relever ». */
-  .warn-band { font-size: 11px; line-height: 1.5; color: var(--ink-dim); background: var(--panel-hi);
-               border-left: 2px solid var(--carbon); border-radius: 0 5px 5px 0;
+  .warn-band { font-size: 12px; line-height: 1.5; color: var(--ink-dim); background: var(--panel-hi);
+               border-radius: 6px;
                padding: 9px 11px; margin-bottom: 12px; }
   .warn-band strong { color: var(--ink); }
 
   .annex > summary { font-size: 11.5px; color: var(--ink-dim); cursor: pointer; padding: 4px 0; }
   .annex > summary:hover { color: var(--ink); }
-  .annex-group { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
-                 color: var(--ink-dim); margin: 14px 0 5px; }
+  .annex-group { font-size: 13px; font-weight: 600; margin: 18px 0 5px; }
   .annex table { font-size: 11px; }
   /* Les colonnes de l'annexe sont du texte, pas des nombres à comparer : elles
      s'alignent à gauche, et se calent en haut puisque la première porte une
@@ -228,14 +263,14 @@
   .annex-note { font-size: 11px; line-height: 1.4; margin-top: 2px; max-width: 62ch; }
   .annex-cite { font-size: 11px; line-height: 1.4; max-width: 40ch; }
 
-  .note { font-size: 11px; color: var(--ink-dim); line-height: 1.5; }
+  .note { font-size: 12px; color: var(--ink-dim); line-height: 1.5; }
   .note code { font-family: var(--font-mono); font-size: 11px; background: var(--panel-hi); padding: 1px 4px; border-radius: 3px; }
 
-  .src { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--rule-soft); font-size: 12px; }
+  .src { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--rule-soft); font-size: 13px; }
   .src:last-child { border-bottom: 0; }
-  .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+  .dot { display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%; }
   .src .info { flex: 1; min-width: 0; }
-  .src .sub { font-size: 11px; color: var(--ink-faint); }
+  .src .sub { font-size: 12px; color: var(--ink-faint); }
   .src .count { font-size: 11px; }
 
   dialog { border: 1px solid var(--rule); border-radius: 9px; background: var(--panel); color: var(--ink);
@@ -249,9 +284,10 @@
   .field label { display: block; font-size: 12px; font-weight: 500; margin-bottom: 3px; }
   .field .help { font-size: 11px; color: var(--ink-faint); margin-bottom: 7px; line-height: 1.45; }
   input[type=text], input[type=password], select, input[type=number] {
-    width: 100%; padding: 6px 9px; font-family: var(--font-mono); font-size: 11.5px;
+    width: 100%; padding: 6px 9px; font-family: inherit; font-size: 13px;
     background: var(--ground); color: var(--ink); border: 1px solid var(--rule); border-radius: 5px;
   }
+  input[type=checkbox] { accent-color: var(--tokens); }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .row2 { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
   .switch { display: flex; align-items: center; gap: 9px; }
