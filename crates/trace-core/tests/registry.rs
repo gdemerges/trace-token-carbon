@@ -223,7 +223,7 @@ fn le_tarif_long_s_applique_requete_par_requete() {
             output: 1_000,
             ..Tokens::empty()
         };
-        trace_core::models::mark_long_prompt(&mut t, "claude-haiku-5-5");
+        trace_core::models::mark_long_prompt(&mut t, "claude-haiku-5-5", 0);
         t
     };
     let short = mk(100_000);

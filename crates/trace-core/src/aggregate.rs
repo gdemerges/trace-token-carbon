@@ -9,8 +9,8 @@
 
 use crate::carbon::{self, Options as CarbonOptions, Pair};
 use crate::collectors::Event;
-use crate::models::{resolve_model, ModelOverride};
-use crate::pricing::{cost, cost_without_cache};
+use crate::models::{resolve_model, Model, ModelOverride};
+use crate::pricing::Dated;
 use crate::provenance;
 use crate::util::{day_key, now_ms, Tokens};
 use chrono::{Datelike, Local, TimeZone, Timelike};
@@ -114,7 +114,7 @@ where
     struct Bucket {
         tokens: Tokens,
         requests: i64,
-        models: HashMap<String, (Tokens, i64)>,
+        models: HashMap<String, (Tokens, i64, Dated)>,
         /// Ordre de première apparition : une table de hachage ne garantit pas
         /// l'ordre, et deux passes sur la même donnée doivent produire le même
         /// instantané.
@@ -123,9 +123,15 @@ where
 
     let mut groups: HashMap<String, Bucket> = HashMap::new();
     let mut group_order: Vec<String> = Vec::new();
+    // Une résolution par modèle, et non par événement : elle passe tout le
+    // registre en revue.
+    let mut resolved: HashMap<&str, Model> = HashMap::new();
 
     for e in events {
         let Some(key) = key_of(e) else { continue };
+        let model = resolved
+            .entry(e.model.as_str())
+            .or_insert_with(|| resolve_model(&e.model, opts.model_overrides.as_ref()));
         let g = groups.entry(key.clone()).or_insert_with(|| {
             group_order.push(key.clone());
             Bucket {
@@ -140,9 +146,10 @@ where
 
         let m = g.models.entry(e.model.clone()).or_insert_with(|| {
             g.order.push(e.model.clone());
-            (Tokens::empty(), 0)
+            (Tokens::empty(), 0, Dated::default())
         });
         m.0.add(&e.tokens);
+        m.2.add(model, e.ts, &e.tokens);
         m.1 += if e.requests != 0 { e.requests } else { 1 };
     }
 
@@ -158,23 +165,23 @@ where
                 .order
                 .iter()
                 .map(|model_id| {
-                    let (tokens, requests) = b.models[model_id];
-                    let model = resolve_model(model_id, opts.model_overrides.as_ref());
-                    let c = cost(&tokens, &model);
-                    let est = carbon::estimate(&tokens, &model, &opts.carbon);
+                    let (tokens, requests, dated) = &b.models[model_id];
+                    let model = &resolved[model_id.as_str()];
+                    let c = dated.cost(model);
+                    let est = carbon::estimate(tokens, model, &opts.carbon);
                     (
                         ModelSlice {
                             id: model.id.clone(),
                             label: model.label.clone(),
                             provider: model.provider.clone(),
-                            tokens,
-                            requests,
+                            tokens: *tokens,
+                            requests: *requests,
                             cost_usd: c.unwrap_or(0.0),
                             cost_unknown: c.is_none(),
                             grams_co2e: est.grams_co2e.mid,
                         },
                         est,
-                        cost_without_cache(&tokens, &model).unwrap_or(0.0),
+                        dated.cost_without_cache(model).unwrap_or(0.0),
                     )
                 })
                 .collect();

@@ -168,7 +168,7 @@ pub fn collect(configured_dir: Option<&str>, state: &CollectorState) -> Collecte
                 total,
                 ..Tokens::empty()
             };
-            mark_long_prompt(&mut tokens, &model);
+            mark_long_prompt(&mut tokens, &model, ts);
 
             events.push(Event {
                 ts,

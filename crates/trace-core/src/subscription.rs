@@ -9,7 +9,7 @@
 use crate::budget::{self, month_bounds};
 use crate::collectors::Event;
 use crate::models::{resolve_model, Model};
-use crate::pricing::cost;
+use crate::pricing::cost_at;
 use crate::provenance::{is_request_grain, meta};
 use crate::store::Config;
 use serde::Serialize;
@@ -76,7 +76,7 @@ fn one(
             .entry(e.model.as_str())
             .or_insert_with(|| resolve_model(&e.model, Some(&config.model_overrides)));
         let in_month = e.ts >= month_start;
-        let Some(c) = cost(&e.tokens, model) else {
+        let Some(c) = cost_at(&e.tokens, model, e.ts) else {
             cost_incomplete |= in_month;
             continue;
         };

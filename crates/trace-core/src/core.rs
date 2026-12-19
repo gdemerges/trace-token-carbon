@@ -265,6 +265,8 @@ pub struct Snapshot {
     /// La rentabilité de chaque abonnement dont le prix est renseigné.
     pub subscriptions: Vec<crate::subscription::SubscriptionStatus>,
     pub loading: bool,
+    /// Quand les tarifs ont été relevés, et s'il est temps de les relire.
+    pub prices: crate::models::PricesAge,
     /// Ce que les sources rapportent au-delà des tokens — pour l'instant, le
     /// coût facturé par Anthropic.
     pub extra: serde_json::Value,
@@ -402,6 +404,7 @@ pub fn snapshot(state: &State, opts: &SnapshotOptions) -> Snapshot {
         budget: crate::budget::status(&state.events, config, now_ms()),
         subscriptions: crate::subscription::status(&state.events, config, now_ms()),
         loading: state.loading,
+        prices: crate::models::prices_age(now_ms()),
         extra: match &state.cost {
             Some(c) => serde_json::json!({ "anthropic-api": { "cost": c } }),
             None => serde_json::json!({}),

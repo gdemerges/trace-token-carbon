@@ -98,6 +98,7 @@ fn snap_with(gauges: Vec<Gauge>, tokens_total: i64, cost: f64, grams: f64) -> Sn
         methodology: serde_json::Value::Null,
         stale_error: None,
         subscriptions: vec![],
+        prices: trace_core::models::prices_age(0),
         loading: false,
         budget: None,
         extra: serde_json::Value::Null,

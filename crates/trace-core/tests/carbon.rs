@@ -66,6 +66,7 @@ fn sized(provider: &str, total: f64, active: f64) -> Model {
         label: "test".into(),
         provider: provider.into(),
         family: "test".into(),
+        former: Vec::new(),
         pricing: None,
         context: None,
         params: ParamProfile {

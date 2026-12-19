@@ -193,10 +193,11 @@ pub fn collect(configured_dir: Option<&str>, state: &CollectorState) -> Collecte
                 return;
             }
             let model = msg["model"].as_str().unwrap_or("unknown");
-            mark_long_prompt(&mut tokens, model);
+            let ts = parse_ts(rec["timestamp"].as_str()).unwrap_or_else(now_ms);
+            mark_long_prompt(&mut tokens, model, ts);
 
             events.push(Event {
-                ts: parse_ts(rec["timestamp"].as_str()).unwrap_or_else(now_ms),
+                ts,
                 source: SOURCE.to_string(),
                 model: model.to_string(),
                 project: rec["cwd"].as_str().and_then(project_name),

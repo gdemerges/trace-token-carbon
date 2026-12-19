@@ -122,6 +122,24 @@ impl Pricing {
     }
 }
 
+/// Un tarif qui n'a plus cours, et le premier jour où il ne s'appliquait plus.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FormerRate {
+    /// Date ISO, `AAAA-MM-JJ`, à minuit UTC. EXCLUE : ce jour-là, le tarif
+    /// suivant s'applique déjà.
+    pub until: String,
+    pub pricing: Pricing,
+}
+
+impl FormerRate {
+    /// `None` pour une date illisible — un réglage retouché à la main — qui
+    /// écarte l'entrée plutôt que de l'appliquer à tout l'historique.
+    fn until_ms(&self) -> Option<i64> {
+        let day = chrono::NaiveDate::parse_from_str(&self.until, "%Y-%m-%d").ok()?;
+        Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Model {
@@ -133,8 +151,38 @@ pub struct Model {
     /// [`crate::pricing::cost`], qui refuse de faire passer l'inconnu pour la
     /// gratuité.
     pub pricing: Option<Pricing>,
+    /// Les tarifs antérieurs et leur échéance en millisecondes, du plus ancien
+    /// au plus récent. Vide tant que le prix n'a jamais bougé.
+    #[serde(skip)]
+    pub former: Vec<(i64, Pricing)>,
     pub context: Option<i64>,
     pub params: ParamProfile,
+}
+
+impl Model {
+    /// Le rang de la période tarifaire d'un instant. `former.len()` désigne le
+    /// tarif en cours.
+    pub fn rate_period(&self, ts: i64) -> usize {
+        self.former.iter().filter(|(until, _)| *until <= ts).count()
+    }
+
+    /// Le tarif d'une période.
+    pub fn period_pricing(&self, period: usize) -> Option<Pricing> {
+        self.former.get(period).map(|(_, p)| *p).or(self.pricing)
+    }
+
+    /// Le tarif en vigueur à un instant.
+    pub fn pricing_at(&self, ts: i64) -> Option<Pricing> {
+        self.period_pricing(self.rate_period(ts))
+    }
+}
+
+fn dated<'a>(rates: impl Iterator<Item = &'a FormerRate>) -> Vec<(i64, Pricing)> {
+    let mut out: Vec<(i64, Pricing)> = rates
+        .filter_map(|r| Some((r.until_ms()?, r.pricing)))
+        .collect();
+    out.sort_by_key(|(until, _)| *until);
+    out
 }
 
 // Le raisonnement est le même pour toute la gamme fermée : on l'écrit une
@@ -274,7 +322,48 @@ const fn price_tiered(
 /// Seuil des tarifs « contexte long » d'OpenAI.
 const OPENAI_LONG: i64 = 272_000;
 
-/// Le registre. Tarifs relevés le 2026-12-18 sur
+/// Jour où les tarifs du registre ont été relus chez les fournisseurs. À
+/// avancer à CHAQUE relecture, même si rien n'a bougé : c'est cette date que
+/// l'interface montre, et qui déclenche l'avertissement de péremption.
+pub const PRICES_READ_ON: &str = "2026-12-19";
+
+/// Au-delà, l'interface prévient : les grilles bougent plusieurs fois par an.
+pub const PRICES_STALE_DAYS: i64 = 60;
+
+/// L'âge des tarifs du registre.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PricesAge {
+    pub read_on: &'static str,
+    pub age_days: i64,
+    pub stale: bool,
+}
+
+pub fn prices_age(now: i64) -> PricesAge {
+    let read = chrono::NaiveDate::parse_from_str(PRICES_READ_ON, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map_or(now, |d| d.and_utc().timestamp_millis());
+    let age_days = ((now - read) / 86_400_000).max(0);
+    PricesAge {
+        read_on: PRICES_READ_ON,
+        age_days,
+        stale: age_days > PRICES_STALE_DAYS,
+    }
+}
+
+/// Les tarifs remplacés, par identifiant canonique du registre.
+///
+/// Quand un prix change, l'ancien VIENT ICI avec la date du changement, et le
+/// nouveau prend sa place dans `REGISTRY`. L'historique garde ainsi le prix
+/// payé à l'époque. Corriger une erreur de relevé, en revanche, ne laisse rien
+/// ici : le prix faux n'a jamais eu cours.
+///
+/// Vide à ce jour : aucun changement de prix daté n'est publié pour les modèles
+/// du registre.
+const FORMER_RATES: &[(&str, &str, Pricing)] = &[];
+
+/// Le registre. Tarifs relevés à la date de [`PRICES_READ_ON`] sur
 /// platform.claude.com/docs/en/about-claude/pricing et
 /// developers.openai.com/api/docs/pricing.
 ///
@@ -699,7 +788,7 @@ const REGISTRY: &[Entry] = &[
         label: "GPT-4.1 mini",
         provider: "openai",
         family: "gpt-small",
-        pricing: price(0.4, 1.6),
+        pricing: price_cached(0.4, 1.6, 0.1),
         context: Some(1_000_000),
     },
     Entry {
@@ -708,7 +797,7 @@ const REGISTRY: &[Entry] = &[
         label: "GPT-4.1",
         provider: "openai",
         family: "gpt-mid",
-        pricing: price(2.0, 8.0),
+        pricing: price_cached(2.0, 8.0, 0.5),
         context: Some(1_000_000),
     },
     Entry {
@@ -717,7 +806,7 @@ const REGISTRY: &[Entry] = &[
         label: "GPT-4o mini",
         provider: "openai",
         family: "gpt-small",
-        pricing: price(0.15, 0.6),
+        pricing: price_cached(0.15, 0.6, 0.075),
         context: Some(128_000),
     },
     Entry {
@@ -726,7 +815,7 @@ const REGISTRY: &[Entry] = &[
         label: "GPT-4o",
         provider: "openai",
         family: "gpt-mid",
-        pricing: price(2.5, 10.0),
+        pricing: price_cached(2.5, 10.0, 1.25),
         context: Some(128_000),
     },
     Entry {
@@ -777,7 +866,22 @@ pub struct ModelOverride {
     pub provider: Option<String>,
     pub family: Option<String>,
     pub pricing: Option<Pricing>,
+    /// Les tarifs antérieurs, si celui-ci a changé.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former: Vec<FormerRate>,
     pub context: Option<i64>,
+}
+
+fn registry_former(id: &str) -> Vec<(i64, Pricing)> {
+    let rates: Vec<FormerRate> = FORMER_RATES
+        .iter()
+        .filter(|(model, ..)| *model == id)
+        .map(|(_, until, pricing)| FormerRate {
+            until: until.to_string(),
+            pricing: *pricing,
+        })
+        .collect();
+    dated(rates.iter())
 }
 
 /// Résout n'importe quelle chaîne de modèle vers un enregistrement canonique.
@@ -802,6 +906,7 @@ pub fn resolve_model(raw: &str, overrides: Option<&HashMap<String, ModelOverride
             params: param_profile(&family),
             family,
             pricing: ov.pricing,
+            former: dated(ov.former.iter()),
             context: ov.context,
         };
     }
@@ -813,6 +918,7 @@ pub fn resolve_model(raw: &str, overrides: Option<&HashMap<String, ModelOverride
             provider: hit.provider.to_string(),
             family: hit.family.to_string(),
             pricing: hit.pricing,
+            former: registry_former(hit.id),
             context: hit.context,
             params: param_profile(hit.family),
         };
@@ -825,6 +931,7 @@ pub fn resolve_model(raw: &str, overrides: Option<&HashMap<String, ModelOverride
             provider: "unknown".to_string(),
             family: "unknown".to_string(),
             pricing: price(0.0, 0.0),
+            former: Vec::new(),
             context: None,
             params: profile(
                 Range::new(0.0, 0.0),
@@ -843,6 +950,7 @@ pub fn resolve_model(raw: &str, overrides: Option<&HashMap<String, ModelOverride
             provider: provider.to_string(),
             family: family.to_string(),
             pricing: None,
+            former: Vec::new(),
             context: None,
             params: param_profile(family),
         };
@@ -854,6 +962,7 @@ pub fn resolve_model(raw: &str, overrides: Option<&HashMap<String, ModelOverride
         provider: "unknown".to_string(),
         family: "unknown".to_string(),
         pricing: None,
+        former: Vec::new(),
         context: None,
         params: param_profile("unknown"),
     }
@@ -863,9 +972,9 @@ pub fn resolve_model(raw: &str, overrides: Option<&HashMap<String, ModelOverride
 ///
 /// À faire requête par requête, à la collecte : le seuil porte sur UN prompt,
 /// et plus rien ne permet de le retrouver une fois les tokens additionnés.
-pub fn mark_long_prompt(tokens: &mut Tokens, raw_model: &str) {
+pub fn mark_long_prompt(tokens: &mut Tokens, raw_model: &str, ts: i64) {
     let Some(long) = resolve_model(raw_model, None)
-        .pricing
+        .pricing_at(ts)
         .and_then(|p| p.long_prompt)
     else {
         return;

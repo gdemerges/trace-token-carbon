@@ -17,11 +17,10 @@
 //! la liste exhaustive que la politique de confidentialité s'est donnée.
 
 use crate::collectors::Event;
-use crate::models::resolve_model;
-use crate::pricing::cost;
+use crate::models::{resolve_model, Model};
+use crate::pricing::Dated;
 use crate::provenance;
 use crate::store::Config;
-use crate::util::Tokens;
 use chrono::{Datelike, Local, TimeZone};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -93,18 +92,18 @@ pub fn costs_between(events: &[Event], ranges: &[(i64, i64)], config: &Config) -
     ranges
         .iter()
         .map(|&(from, to)| {
-            let mut per_model: HashMap<&str, Tokens> = HashMap::new();
+            let mut per_model: HashMap<&str, (Model, Dated)> = HashMap::new();
             for e in measured.iter().filter(|e| e.ts >= from && e.ts <= to) {
-                per_model
-                    .entry(e.model.as_str())
-                    .or_insert_with(Tokens::empty)
-                    .add(&e.tokens);
+                let (model, dated) = per_model.entry(e.model.as_str()).or_insert_with(|| {
+                    let model = resolve_model(&e.model, Some(&config.model_overrides));
+                    (model, Dated::default())
+                });
+                dated.add(model, e.ts, &e.tokens);
             }
             let mut total = 0.0;
             let mut unknown = false;
-            for (id, tokens) in per_model {
-                let model = resolve_model(id, Some(&config.model_overrides));
-                match cost(&tokens, &model) {
+            for (model, dated) in per_model.values() {
+                match dated.cost(model) {
                     Some(c) => total += c,
                     None => unknown = true,
                 }
