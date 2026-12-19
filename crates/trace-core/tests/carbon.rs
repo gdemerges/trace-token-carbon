@@ -96,7 +96,11 @@ fn le_decodage_rend_les_chiffres_du_paquet_ecologits() {
         (70.0, 300.0, 2.1917633094, 0.8087606612, 0.2263878131),
     ] {
         let m = sized("anthropic", total, active);
-        let e = carbon::estimate(&tk(0, 1000, 0, 0), &m, &at_batch(64.0));
+        let opts = Options {
+            grid_intensity: Some(369.0),
+            ..at_batch(64.0)
+        };
+        let e = carbon::estimate(&tk(0, 1000, 0, 0), &m, &opts);
         let close = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-6;
         assert!(close(e.energy_wh.mid, wh), "{} Wh", e.energy_wh.mid);
         assert!(close(e.usage_g, usage_g), "{} g d'usage", e.usage_g);
@@ -160,7 +164,7 @@ fn le_mix_electrique_change_le_resultat_dans_le_bon_sens() {
         },
     );
     assert!(world.grams_co2e.mid > fr.grams_co2e.mid);
-    assert_eq!(fr.grid_intensity, 56.0);
+    assert_eq!(fr.grid_intensity, 51.9);
 }
 
 #[test]
@@ -297,12 +301,12 @@ fn effondrer_une_fourchette_prend_son_milieu_geometrique() {
 
 #[test]
 fn les_equivalents_sont_lineaires_et_completement_definis() {
-    let e = carbon::equivalents(1200.0);
+    let e = carbon::equivalents(2560.0);
     assert_eq!(e.len(), 5);
     let car = e.iter().find(|x| x.key == "car").unwrap();
     assert!(
         (car.amount - 10.0).abs() < 1e-9,
-        "1200 g / 120 g par km = 10 km"
+        "2560 g / 256 g par km = 10 km"
     );
     // Chaque équivalent porte sa réserve : les périmètres diffèrent, et un
     // lecteur ne doit pas pouvoir les additionner sans le savoir.

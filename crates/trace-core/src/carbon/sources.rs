@@ -7,7 +7,8 @@
 //! une. Le premier chiffre se discute, le second se vérifie.
 //!
 //! D'où le champ `pinned` : il vaut faux tant que la version exacte et la date
-//! de consultation n'ont pas été relevées SUR la publication. Une source non
+//! de consultation n'ont pas été relevées SUR la publication, et la valeur
+//! employée retrouvée dedans. Une source non
 //! figée reste utilisable dans l'application — l'ordre de grandeur est bon —
 //! mais elle ne peut pas partir dans un livrable audité. [`unpinned_sources`]
 //! en donne la liste, et un test la garde visible plutôt que de la laisser
@@ -31,7 +32,8 @@ pub struct Source {
     pub version: Option<&'static str>,
     /// Date de consultation, ISO 8601.
     pub consulted_on: Option<&'static str>,
-    /// Version ET date relevées sur la publication.
+    /// Version ET date relevées sur la publication. Une page que son éditeur
+    /// ne versionne pas est figée par sa seule date de consultation.
     pub pinned: bool,
     /// Réserve d'usage, reprise dans le livrable.
     pub note: &'static str,
@@ -59,54 +61,54 @@ const SOURCES: &[Source] = &[
         note: "Réservée aux modèles qui tournent sur la machine de l'utilisateur, une requête à la fois. Mesures faites sur A100 : un GPU grand public s'en écarte.",
     },
     Source {
-        id: "boavizta",
-        label: "Facteurs d’impact de fabrication des serveurs et GPU",
-        publisher: "Boavizta",
-        url: "https://boavizta.org/",
-        version: None,
-        consulted_on: None,
-        pinned: false,
-        note: "Valeurs reprises d'EcoLogits 0.12, pour un serveur AWS p5.48xlarge et un GPU H100 80 Go (ce dernier d'après Lees-Perasso et al., 2026). Elles n'ont pas été relevées à la source elle-même.",
-    },
-    Source {
         id: "nvidiaGpu",
         label: "Fiches techniques H100 et A100",
         publisher: "NVIDIA",
         url: "https://www.nvidia.com/en-us/data-center/h100/",
         version: None,
-        consulted_on: None,
-        pinned: false,
-        note: "Débit crête en demi-précision et puissance maximale, pour le bilan de FLOPs des tokens d'entrée.",
+        consulted_on: Some("2026-12-19"),
+        pinned: true,
+        note: "Débit crête en demi-précision et puissance maximale, pour le bilan de FLOPs des tokens d'entrée. La page du H100 affiche 1 979 TFLOPS AVEC parcimonie : TRACE retient la moitié, sans parcimonie. Celle de l'A100 donne les deux, 312 et 624. Pages non versionnées.",
     },
     Source {
         id: "ademe",
         label: "Base Carbone",
         publisher: "ADEME",
-        url: "https://base-empreinte.ademe.fr/",
+        url: "https://data.ademe.fr/datasets/base-carboner",
+        version: Some("23.6"),
+        consulted_on: Some("2026-12-19"),
+        pinned: true,
+        note: "Mix de CONSOMMATION (et non de production) pour la France, année 2024 : c'est celui qu'attend un bilan d'entreprise, il intègre les imports. Données mises à jour par l'ADEME le 3 juillet 2025.",
+    },
+    Source {
+        id: "impactCo2",
+        label: "Impact CO2, données des usages et de l'alimentation",
+        publisher: "ADEME",
+        url: "https://impactco2.fr/",
         version: None,
-        consulted_on: None,
-        pinned: false,
-        note: "Mix de CONSOMMATION (et non de production) pour la France : c'est celui qu'attend un bilan d'entreprise, il intègre les imports.",
+        consulted_on: Some("2026-12-19"),
+        pinned: true,
+        note: "Simulateur grand public de l'ADEME. Pour les équivalents de communication seulement, jamais dans le calcul.",
     },
     Source {
         id: "epaEgrid",
         label: "eGRID — Emissions & Generation Resource Integrated Database",
         publisher: "U.S. Environmental Protection Agency",
-        url: "https://www.epa.gov/egrid",
-        version: None,
-        consulted_on: None,
-        pinned: false,
-        note: "Moyenne nationale et sous-régions états-uniennes. Facteur de LOCALISATION (location-based) : il ignore les garanties d'origine achetées par les exploitants de centres de données.",
+        url: "https://www.epa.gov/egrid/summary-data",
+        version: Some("eGRID2023 rev 2"),
+        consulted_on: Some("2026-12-19"),
+        pinned: true,
+        note: "Moyenne nationale et sous-régions états-uniennes, données 2023, révision du 12 juin 2025. Facteur de LOCALISATION (location-based) : il ignore les garanties d'origine achetées par les exploitants de centres de données.",
     },
     Source {
         id: "ember",
         label: "Global Electricity Review / Yearly Electricity Data",
         publisher: "Ember",
         url: "https://ember-energy.org/data/yearly-electricity-data/",
-        version: None,
-        consulted_on: None,
-        pinned: false,
-        note: "Intensités moyennes mondiales et par zone.",
+        version: Some("données du 2026-12-01"),
+        consulted_on: Some("2026-12-19"),
+        pinned: true,
+        note: "Intensité de la production totale par zone, année 2025. PRODUCTION et non consommation : les échanges aux frontières n'y sont pas. Le jeu est mis à jour deux fois par mois.",
     },
     Source {
         id: "traceDerived",
@@ -122,21 +124,21 @@ const SOURCES: &[Source] = &[
         id: "providerInfra",
         label: "Rapports environnementaux des exploitants de centres de données",
         publisher: "Amazon Web Services, Google, Microsoft",
-        url: "https://sustainability.aboutamazon.com/",
+        url: "https://sustainability.aboutamazon.com/products-services/aws-cloud",
         version: None,
-        consulted_on: None,
-        pinned: false,
-        note: "PUE annoncés par les exploitants, en moyenne de flotte et non par site. Deux réserves : ce sont des moyennes annuelles mondiales, alors que le site qui sert l'inférence est inconnu ; et ce sont des chiffres déclarés, non audités par un tiers. Les fourchettes retenues couvrent l'écart entre exploitants plutôt que de retenir le meilleur.",
+        consulted_on: Some("2026-12-19"),
+        pinned: true,
+        note: "PUE annoncés : AWS 1,14 et Google 1,09 pour 2025, Microsoft 1,17 pour l'exercice 2025 (datacenters.google/efficiency, datacenters.microsoft.com/sustainability/efficiency). Deux réserves : ce sont des moyennes mondiales de flotte, alors que le site qui sert l'inférence est inconnu ; et ce sont des chiffres déclarés, non audités par un tiers.",
     },
     Source {
         id: "providerPricing",
         label: "Grilles tarifaires publiques des fournisseurs",
         publisher: "Anthropic, OpenAI",
-        url: "https://www.anthropic.com/pricing",
+        url: "https://platform.claude.com/docs/en/about-claude/pricing",
         version: None,
-        consulted_on: None,
-        pinned: false,
-        note: "Factuel, mais volatil : à revérifier à chaque édition du livrable.",
+        consulted_on: Some("2026-12-19"),
+        pinned: true,
+        note: "Factuel, mais volatil : à revérifier à chaque édition du livrable. Grille d'OpenAI : developers.openai.com/api/docs/pricing.",
     },
     Source {
         id: "inferredFromBehaviour",
@@ -170,7 +172,13 @@ pub fn cite(id: &str) -> String {
     };
     let mut bits = vec![s.publisher.to_string(), s.label.to_string()];
     if let Some(v) = s.version {
-        bits.push(format!("v{v}"));
+        // « v23.6 », mais « eGRID2023 rev 2 » tel quel.
+        let numeric = v.starts_with(|c: char| c.is_ascii_digit());
+        bits.push(if numeric {
+            format!("v{v}")
+        } else {
+            v.to_string()
+        });
     }
     if let Some(d) = s.consulted_on {
         bits.push(format!("consultée le {d}"));

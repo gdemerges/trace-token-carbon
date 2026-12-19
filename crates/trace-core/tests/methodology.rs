@@ -40,21 +40,18 @@ fn une_source_non_figee_l_avoue_dans_sa_citation() {
 }
 
 #[test]
-fn les_sources_a_figer_sont_listees_plutot_qu_oubliees() {
-    let todo = unpinned_sources();
-    // Une liste vide serait la condition d'entrée dans un livrable audité :
-    // ce n'est pas encore le cas, et le test le garde visible.
-    assert!(!todo.is_empty());
-    for s in &todo {
+fn toutes_les_sources_sont_figees() {
+    // Condition d'entrée dans un livrable audité. Ajouter une source non figée
+    // reste permis, mais c'est ici que cela se décide.
+    let todo: Vec<_> = unpinned_sources().iter().map(|s| s.id).collect();
+    assert!(todo.is_empty(), "sources à figer : {todo:?}");
+    for s in all() {
         assert!(
-            !s.url.is_empty(),
-            "{} : une source à figer doit au moins porter son URL",
+            s.version.is_some() || s.consulted_on.is_some(),
+            "{} : figée sans version ni date",
             s.id
         );
     }
-    // Les dérivations internes, elles, sont figées par leur version.
-    assert!(todo.iter().all(|s| s.id != "traceDerived"));
-    assert!(todo.iter().all(|s| s.id != "inferredFromBehaviour"));
 }
 
 #[test]

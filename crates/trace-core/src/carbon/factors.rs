@@ -238,7 +238,7 @@ pub fn provider_infra(provider: &str) -> ProviderInfra {
             grid_key: "us-average",
             sequential: false,
             source: "providerInfra",
-            basis: "Anthropic sert ses modèles depuis AWS (Trainium) et Google Cloud. La fourchette couvre les moyennes de flotte annoncées par ces deux exploitants, sans savoir laquelle sert une requête donnée.",
+            basis: "Anthropic sert ses modèles depuis AWS (Trainium) et Google Cloud, qui annoncent pour 2025 une moyenne de flotte de 1,14 et 1,09. La borne basse est celle de Google ; la borne haute, 1,2, est une marge de TRACE pour les sites moins bons que la moyenne, celui qui sert une requête n'étant pas connu.",
         },
         "openai" => ProviderInfra {
             key: "openai",
@@ -249,7 +249,7 @@ pub fn provider_infra(provider: &str) -> ProviderInfra {
             grid_key: "us-average",
             sequential: false,
             source: "providerInfra",
-            basis: "OpenAI sert ses modèles depuis Azure. La fourchette couvre la moyenne de flotte annoncée par Microsoft et la dispersion entre régions, la région servant une requête donnée n'étant pas connue.",
+            basis: "OpenAI sert ses modèles depuis Azure, dont Microsoft annonce une moyenne de flotte de 1,17 pour l'exercice 2025. Les bornes, 1,12 et 1,25, sont une marge de TRACE pour la dispersion entre régions, celle qui sert une requête n'étant pas connue.",
         },
         "local" => ProviderInfra {
             key: "local",
@@ -270,7 +270,7 @@ pub fn provider_infra(provider: &str) -> ProviderInfra {
             wue_l: Range::new(0.2, 1.8),
             grid_key: "world",
             sequential: false,
-            source: "providerInfra",
+            source: "traceDerived",
             basis: "Aucun rattachement connu : la fourchette s'ouvre du meilleur hyperscaler à un centre de données de colocation ordinaire (PUE ~ 1,5), et le mix électrique retenu est la moyenne mondiale plutôt qu'une hypothèse de localisation flatteuse.",
         },
     }
@@ -306,18 +306,26 @@ const WATER_US: f64 = 3.1321;
 const WATER_WORLD: f64 = 3.908;
 
 /// Clé, gCO2e/kWh, litres d'eau par kWh, source de l'intensité carbone.
+///
+/// Valeurs relevées le 2026-12-19 :
+///  - France : mix moyen de CONSOMMATION 2024 (0,0519 kgCO2e/kWh) ;
+///  - Ember : intensité de la production totale, année 2025 ;
+///  - eGRID 2023 : taux de CO2e en sortie, convertis de lb/MWh. La moyenne est
+///    la ligne « U.S. » (770,9) ; l'Est, la sous-région SRVC, qui couvre la
+///    Virginie (596,3) ; l'Ouest, NWPP, qui couvre l'Oregon (635,3). Ce sont les
+///    deux plus gros foyers de centres de données de part et d'autre.
 const GRID_TABLE: &[(&str, f64, f64, &str)] = &[
-    ("france", 56.0, 3.6737, "ademe"),
-    ("sweden", 40.0, 6.0315, "ember"),
-    ("canada", 120.0, 8.1662, "ember"),
-    ("uk", 210.0, 2.329, "ember"),
-    ("eu-27", 250.0, WATER_WORLD, "ember"),
-    ("us-west", 240.0, WATER_US, "epaEgrid"),
-    ("us-east", 320.0, WATER_US, "epaEgrid"),
-    ("us-average", 369.0, WATER_US, "epaEgrid"),
-    ("germany", 380.0, 1.947, "ember"),
-    ("world", 480.0, WATER_WORLD, "ember"),
-    ("asia", 540.0, WATER_WORLD, "ember"),
+    ("france", 51.9, 3.6737, "ademe"),
+    ("sweden", 35.6, 6.0315, "ember"),
+    ("canada", 191.6, 8.1662, "ember"),
+    ("uk", 218.0, 2.329, "ember"),
+    ("eu-27", 210.8, WATER_WORLD, "ember"),
+    ("us-west", 288.2, WATER_US, "epaEgrid"),
+    ("us-east", 270.5, WATER_US, "epaEgrid"),
+    ("us-average", 349.7, WATER_US, "epaEgrid"),
+    ("germany", 334.1, 1.947, "ember"),
+    ("world", 459.0, WATER_WORLD, "ember"),
+    ("asia", 546.8, WATER_WORLD, "ember"),
 ];
 
 pub fn grid(key: &str) -> Option<Grid> {
@@ -374,6 +382,7 @@ struct EquivalentSpec {
     unit: &'static str,
     g_per_unit: f64,
     icon: &'static str,
+    source: &'static str,
     note: &'static str,
 }
 
@@ -381,37 +390,42 @@ const EQUIVALENT_TABLE: &[EquivalentSpec] = &[
     EquivalentSpec {
         key: "car",
         unit: "km",
-        g_per_unit: 120.0,
+        g_per_unit: 256.0,
         icon: "\u{1F697}",
-        note: "Voiture particulière moyenne, usage seul (hors fabrication du véhicule).",
+        source: "ademe",
+        note: "Voiture moyenne du parc français en 2023, par kilomètre : carburant, son amont et fabrication du véhicule.",
     },
     EquivalentSpec {
         key: "streaming",
         unit: "h",
-        g_per_unit: 36.0,
+        g_per_unit: 13.8,
         icon: "\u{1F4FA}",
-        note: "Ordre de grandeur très dépendant du terminal, de la définition et du réseau.",
+        source: "impactCo2",
+        note: "Réglages par défaut du simulateur. Très dépendant du terminal, de la définition et du réseau.",
     },
     EquivalentSpec {
         key: "phone",
         unit: "",
-        g_per_unit: 8.0,
+        g_per_unit: 1.0,
         icon: "\u{1F50B}",
-        note: "Une charge complète sur le mix français, hors fabrication de l\u{2019}appareil.",
+        source: "traceDerived",
+        note: "Une charge complète, soit environ 19 Wh à la prise (batterie de 15 Wh, chargeur à 80 %), sur le mix français. Hors fabrication de l\u{2019}appareil.",
     },
     EquivalentSpec {
         key: "tgv",
         unit: "km",
-        g_per_unit: 2.3,
+        g_per_unit: 2.9,
         icon: "\u{1F686}",
-        note: "Par voyageur-kilomètre, sur le mix électrique français.",
+        source: "ademe",
+        note: "Par voyageur-kilomètre, année 2022 (0,00293 kgCO2e).",
     },
     EquivalentSpec {
         key: "beef",
         unit: "g",
-        g_per_unit: 27.0,
+        g_per_unit: 28.0,
         icon: "\u{1F969}",
-        note: "Viande bovine, du champ à l\u{2019}assiette. Périmètre cycle de vie, contrairement aux autres équivalents.",
+        source: "impactCo2",
+        note: "Viande bovine, du champ à l\u{2019}assiette : cycle de vie complet.",
     },
 ];
 
@@ -424,7 +438,7 @@ pub fn equivalent_specs() -> Vec<Equivalent> {
             unit: e.unit,
             g_per_unit: e.g_per_unit,
             icon: e.icon,
-            source: "ademe",
+            source: e.source,
             note: e.note,
         })
         .collect()
@@ -518,8 +532,10 @@ pub fn factor_table(grid_key: Option<&str>) -> Vec<FactorRow> {
         (G_METHOD, "SERVER_GPU_COUNT", h.server_gpu_count.to_string(), "GPU", "ecologits",
          "Un modèle qui dépasse un serveur en occupe un nombre entier : correction EcoLogits 3d6a6659, postérieure à la 0.12."),
         (G_METHOD, "SERVER_POWER_W", h.server_power_w.to_string(), "W", "ecologits", "Hors GPU."),
-        (G_METHOD, "GPU_EMBODIED_GWP_KG", h.gpu_embodied_kg.to_string(), "kgCO2e/GPU", "boavizta", ""),
-        (G_METHOD, "SERVER_EMBODIED_GWP_KG", h.server_embodied_kg.to_string(), "kgCO2e/serveur", "boavizta", "Hors GPU."),
+        (G_METHOD, "GPU_EMBODIED_GWP_KG", h.gpu_embodied_kg.to_string(), "kgCO2e/GPU", "ecologits",
+         "Repris d'EcoLogits, qui le tire de Lees-Perasso et al. (2026). Recoupé le 2026-12-19 avec BoaviztAPI 3.0.0 : 2 300 kg pour les 8 GPU d'un p5.48xlarge, soit 287,5 kg par GPU."),
+        (G_METHOD, "SERVER_EMBODIED_GWP_KG", h.server_embodied_kg.to_string(), "kgCO2e/serveur", "ecologits",
+         "Hors GPU, repris d'EcoLogits. BoaviztAPI 3.0.0, consultée le 2026-12-19, rend aujourd'hui 2 800 kg hors GPU pour un p5.48xlarge (fourchette 1 536 – 6 099) : la valeur retenue est dans le haut, et majore la part de fabrication."),
         (G_METHOD, "HARDWARE_LIFESPAN", years(&h), "ans", "ecologits",
          "Durée d'amortissement de la fabrication."),
         (G_LOCAL, "GPU_ENERGY_ALPHA", Sequential::GPU_ENERGY_ALPHA.to_string(), "Wh/token/Md-paramètres", "ecologitsSequential", ""),
