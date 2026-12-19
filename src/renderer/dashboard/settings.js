@@ -99,6 +99,14 @@ export async function openSettings(ctx) {
         ${esc(t('set.updates'))}</label>
       <div class="help" style="margin-top:6px">${esc(t('set.updatesHelp'))}</div>
     </div>
+    <div class="field" id="team-field">
+      <label class="switch"><input type="checkbox" id="team-on" ${cfg.team?.enabled ? 'checked' : ''} /> ${esc(t('set.team'))}</label>
+      <div class="help" style="margin-top:6px">${esc(t('set.teamHelp'))}</div>
+      <label class="switch" style="margin-top:8px"><input type="checkbox" id="team-names" ${cfg.team?.showNames ? 'checked' : ''} /> ${esc(t('set.teamNames'))}</label>
+      <div class="help" style="margin-top:6px">${esc(t('set.teamNamesHelp'))}</div>
+      <label for="team-budget" style="margin-top:8px">${esc(t('set.teamBudget'))}</label>
+      <div class="row2"><input type="number" id="team-budget" min="0" step="1" value="${cfg.team?.budgetUsd > 0 ? Number(cfg.team.budgetUsd) : ''}" placeholder="—" /><span class="faint">${esc(t('set.budgetUnit'))}</span></div>
+    </div>
     <div class="field">
       <label for="ak">${esc(t('set.anthropicKey'))}</label>
       <div class="help">${esc(t('set.anthropicKeyHelp'))}
@@ -113,6 +121,13 @@ export async function openSettings(ctx) {
       <div class="row2"><input type="password" id="ok" placeholder="${esc(cfg.hasKeys?.openai ? t('set.keyStored') : 'sk-admin-…')}" />
         <button class="btn" id="save-ok">${esc(t('ui.save'))}</button></div>
       <div class="msg" id="ok-msg"></div>
+    </div>
+    <div class="field">
+      <label for="ek">${esc(t('set.analyticsKey'))}</label>
+      <div class="help">${esc(t('set.analyticsKeyHelp'))}</div>
+      <div class="row2"><input type="password" id="ek" placeholder="${esc(cfg.hasKeys?.analytics ? t('set.keyStored') : 'sk-ant-…')}" />
+        <button class="btn" id="save-ek">${esc(t('ui.save'))}</button></div>
+      <div class="msg" id="ek-msg"></div>
     </div>
     <div class="field" style="display:flex;gap:8px">
       <button class="btn primary" id="save-settings">${esc(t('ui.apply'))}</button>
@@ -131,10 +146,12 @@ export async function openSettings(ctx) {
       if (res.ok) {
         input.value = '';
         if (value) input.placeholder = t('set.keyStored');
+        ctx.reloadTeam();
       }
     });
   $('#save-ak').onclick = (e) => saveKey(e.currentTarget, 'anthropic', 'ak', 'ak-msg');
   $('#save-ok').onclick = (e) => saveKey(e.currentTarget, 'openai', 'ok', 'ok-msg');
+  $('#save-ek').onclick = (e) => saveKey(e.currentTarget, 'analytics', 'ek', 'ek-msg');
   $('#quit').onclick = () => window.trace.quit();
   wireMachines(ctx);
 
@@ -155,6 +172,7 @@ export async function openSettings(ctx) {
         // Vide = rien de fixé : `null` efface la clé plutôt que d'en poser une à zéro.
         budgetMonthlyUsd: amount('#budget'),
         subscriptions: { anthropic: amount('#sub-a'), openai: amount('#sub-o') },
+        team: { enabled: $('#team-on').checked, showNames: $('#team-names').checked, budgetUsd: amount('#team-budget') },
         locale: $('#lang').value,
         compactAfterDays: Math.max(0, Number($('#compact').value) || 0),
         checkUpdates: $('#updates').checked,
@@ -174,6 +192,7 @@ export async function openSettings(ctx) {
         document.documentElement.lang = lang();
       }
       if (await ctx.load()) ctx.requestRender();
+      ctx.reloadTeam();
 
       // Un raccourci refusé — déjà pris par une autre application, ou de
       // syntaxe invalide — partait auparavant dans un `console.warn` que

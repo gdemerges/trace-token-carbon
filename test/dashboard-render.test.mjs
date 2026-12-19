@@ -22,6 +22,21 @@ const html = read('../src/renderer/dashboard/index.html').replace(/<script[\s\S]
 const INTL = { fr: 'fr-FR', en: 'en-US' };
 let generation = 0;
 
+/** Deux personnes et un service, au format exact de `team::TeamReport`. */
+const teamReport = (over = {}) => ({
+  month: '2026-12', months: ['2026-12', '2026-11'], partial: true, namesShown: false,
+  budgetUSD: 100, costUSD: 200, tokens: 3000, people: 2, perPersonUSD: 90, overBudget: 1,
+  members: [
+    { rank: 1, label: null, kind: 'person', costUSD: 150, tokens: 2000, overBudget: true,
+      models: ['Opus', 'Sonnet', 'Haiku'].map((label) => ({ label, tokens: 1, costUSD: 50 })) },
+    { rank: 2, label: null, kind: 'person', costUSD: 30, tokens: null, overBudget: false, models: [] },
+    { rank: 1, label: null, kind: 'service', costUSD: 20, tokens: 1000, overBudget: false, models: [] },
+  ],
+  sources: [{ id: 'claude-report', error: null, warning: null, refreshedAt: 1797681600000, ignored: false, costUSD: 200 }],
+  ...over,
+});
+const teamOn = (s) => { s.config.team.enabled = true; };
+
 const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 /** Monte le tableau de bord et rend le document une fois le premier rendu fini. */
@@ -54,6 +69,7 @@ async function mount({ locale = 'fr', mutate = () => {}, trace = {} } = {}) {
     exportHistory: async () => ({ ok: true, filePath: '/x/h.json' }),
     importHistory: async () => ({ ok: true, imported: { name: 'PC', requests: 3 } }),
     removeMachine: async () => ({ ok: true }),
+    getTeam: async () => ({ ok: true, report: teamReport() }),
     ...trace,
   };
 
@@ -569,6 +585,83 @@ test('un import refusé dit pourquoi', async () => {
     assert.deepEqual(sent, ['{}']);
     assert.equal(ui.$('#machines-msg').textContent, 'fichier illisible');
     assert.ok(ui.$('#machines-msg').classList.contains('c-hot'));
+  } finally {
+    ui.restore();
+  }
+});
+
+test('la vue Équipe n’existe pas tant qu’elle n’est pas activée', async () => {
+  const asked = [];
+  const ui = await mount({ trace: { getTeam: async (m) => { asked.push(m); return { ok: true, report: teamReport() }; } } });
+  try {
+    assert.equal(ui.$('#view-seg').hidden, true);
+    await ui.signal();
+    assert.deepEqual(asked, [], 'aucun fournisseur interrogé');
+  } finally {
+    ui.restore();
+  }
+});
+
+test('la vue Équipe remplace celle du poste, et lui rend la main', async () => {
+  const ui = await mount({ mutate: teamOn });
+  try {
+    await ui.click('[data-view="team"]');
+    assert.equal(ui.$('#main').hidden, true);
+    assert.equal(ui.$('#range-seg').hidden, true);
+    const text = ui.$('#team').textContent;
+    for (const s of ['Personne 1', 'Personne 2', 'Service 1', 'Hors personnes', 'au-dessus du plafond', 'Opus, Sonnet +1', 'Noms masqués']) {
+      assert.ok(text.includes(s), `${s} manque`);
+    }
+    assert.equal(ui.$('#team-month').value, '2026-12');
+    await ui.signal();
+    assert.equal(ui.$('#team').hidden, false, 'un cycle de fond ne change pas de vue');
+    await ui.click('[data-view="mine"]');
+    assert.equal(ui.$('#team').hidden, true);
+    assert.ok(ui.$('#main .card'));
+    assert.equal(ui.errors.length, 0, ui.errors.join(' | '));
+  } finally {
+    ui.restore();
+  }
+});
+
+test('un nom affiché est échappé, et une source en échec se dit à côté du total', async () => {
+  const report = teamReport({ namesShown: true });
+  report.members[0].label = '<img src=x>';
+  report.sources[0].error = 'Anthropic 403';
+  const ui = await mount({ mutate: teamOn, trace: { getTeam: async () => ({ ok: true, report }) } });
+  try {
+    await ui.click('[data-view="team"]');
+    assert.equal(ui.$('#team img'), null);
+    assert.ok(ui.$('#team').textContent.includes('<img src=x>'));
+    assert.ok(ui.$('#team').textContent.includes('Total incomplet'));
+    assert.ok(ui.$('#team').textContent.includes('Anthropic 403'));
+  } finally {
+    ui.restore();
+  }
+});
+
+test('changer de mois interroge ce mois, et l’import s’y rattache', async () => {
+  const asked = [];
+  const sent = [];
+  const ui = await mount({
+    mutate: teamOn,
+    trace: {
+      getTeam: async (month) => { asked.push(month); return { ok: true, report: teamReport({ month: month || '2026-12' }) }; },
+      importTeamReport: async (...args) => { sent.push(args); return { ok: true, people: 2 }; },
+    },
+  });
+  try {
+    await ui.click('[data-view="team"]');
+    const month = ui.$('#team-month');
+    month.value = '2026-11';
+    month.dispatchEvent(new ui.window.Event('change'));
+    await settle();
+    assert.deepEqual(asked, [null, '2026-11']);
+    const input = ui.$('#team-file');
+    Object.defineProperty(input, 'files', { value: [{ text: async () => 'csv' }] });
+    input.dispatchEvent(new ui.window.Event('change'));
+    await settle();
+    assert.deepEqual(sent, [['2026-11', 'csv']]);
   } finally {
     ui.restore();
   }

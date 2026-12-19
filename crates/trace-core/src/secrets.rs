@@ -16,12 +16,13 @@ use std::sync::Mutex;
 const SERVICE: &str = "TRACE";
 
 /// Les fournisseurs dont TRACE garde une clé, et le nom de chaque entrée.
-pub const PROVIDERS: [&str; 2] = ["anthropic", "openai"];
+pub const PROVIDERS: [&str; 3] = ["anthropic", "openai", "analytics"];
 
 fn account(provider: &str) -> Result<&'static str, String> {
     match provider {
         "anthropic" => Ok("anthropic-admin-key"),
         "openai" => Ok("openai-admin-key"),
+        "analytics" => Ok("claude-analytics-key"),
         other => Err(format!("fournisseur inconnu : {other}")),
     }
 }

@@ -2288,9 +2288,15 @@
   "subscriptions": {
    "anthropic": 100,
    "openai": null
+  },
+  "team": {
+   "enabled": false,
+   "showNames": false,
+   "budgetUsd": null
   }
  },
  "hasKeys": {
+  "analytics": false,
   "openai": false,
   "anthropic": false
  },

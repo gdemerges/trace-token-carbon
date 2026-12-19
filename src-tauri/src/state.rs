@@ -5,13 +5,19 @@
 //! `Mutex` suffit largement, et évite toute la complexité d'un état
 //! asynchrone pour une opération qui a lieu une fois par minute.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use trace_core::alerts::{self, Fired, Notification};
 use trace_core::core::{self, Snapshot, SnapshotOptions, State as CoreState};
 use trace_core::history;
 use trace_core::store::{self, Config, Index};
+use trace_core::team::{self, SourceData, TeamReport};
 use trace_core::update::Update;
+
+/// Au-delà, un mois déjà lu est redemandé aux fournisseurs, qui ne l'actualisent
+/// de toute façon que toutes les quelques heures.
+const TEAM_TTL_MS: i64 = 15 * 60_000;
 
 pub struct AppState {
     inner: Mutex<CoreState>,
@@ -30,6 +36,14 @@ pub struct AppState {
     configuring: Mutex<()>,
     /// La version plus récente trouvée, s'il y en a une.
     update: Mutex<Option<Update>>,
+    /// Les mois lus par la vue Équipe et l'heure de leur lecture. En mémoire
+    /// seulement : ce sont les données d'autres personnes.
+    team: Mutex<HashMap<String, (i64, Vec<SourceData>)>>,
+}
+
+/// Les clés dont dépend la vue Équipe : en changer périme ce qu'elle a lu.
+fn team_keys(c: &Config) -> [Option<&str>; 3] {
+    ["anthropic", "analytics", "openai"].map(|p| c.admin_key(p))
 }
 
 /// Fixe la langue du cœur, « auto » suivant celle du système.
@@ -55,6 +69,7 @@ impl AppState {
             refreshing: Mutex::new(()),
             configuring: Mutex::new(()),
             update: Mutex::new(None),
+            team: Mutex::new(HashMap::new()),
         }
     }
 
@@ -122,6 +137,7 @@ impl AppState {
         if let Some(p) = patch.as_object_mut() {
             p.remove("anthropicAdminKey");
             p.remove("openaiAdminKey");
+            p.remove("claudeAnalyticsKey");
         }
         let mut merged = serde_json::to_value(&current).map_err(|e| e.to_string())?;
         merge(&mut merged, &patch);
@@ -149,10 +165,75 @@ impl AppState {
             match provider {
                 "anthropic" => s.config.anthropic_admin_key = stored,
                 "openai" => s.config.openai_admin_key = stored,
+                "analytics" => s.config.claude_analytics_key = stored,
                 _ => {}
             }
         }
+        self.team.lock().unwrap_or_else(|e| e.into_inner()).clear();
         Ok(())
+    }
+
+    /// Le mois demandé de la vue Équipe ; le mois en cours par défaut.
+    ///
+    /// Rien n'est lu tant que la vue n'est pas activée, ni en dehors d'elle :
+    /// c'est l'ouvrir qui interroge les fournisseurs, pas la boucle.
+    pub fn team(&self, month: Option<&str>, force: bool) -> Result<TeamReport, String> {
+        let config = self.config();
+        if !config.team.enabled {
+            return Err(trace_core::i18n::t("team.error.disabled"));
+        }
+        let now = trace_core::util::now_ms();
+        let month = match month {
+            Some(m) => m.to_string(),
+            None => team::months(now).into_iter().next().unwrap_or_default(),
+        };
+        let known = {
+            let cache = self.team.lock().unwrap_or_else(|e| e.into_inner());
+            cache
+                .get(&month)
+                .filter(|(at, _)| !force && now - at < TEAM_TTL_MS)
+                .map(|(_, d)| d.clone())
+        };
+        let data = match known {
+            Some(d) => d,
+            None => {
+                let fresh = team::fetch(&config, &month, now)?;
+                // Un échec n'est pas retenu : rouvrir la vue réessaie. Ni une
+                // lecture faite avec une clé remplacée entre-temps.
+                let current = self.config();
+                if fresh
+                    .iter()
+                    .all(|s| s.error.is_none() && s.warning.is_none())
+                    && team_keys(&current) == team_keys(&config)
+                {
+                    self.team
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(month.clone(), (now, fresh.clone()));
+                }
+                fresh
+            }
+        };
+        let reports = team::load_reports()?;
+        // Les réglages du moment : masquer les noms vaut tout de suite, même
+        // si la lecture était partie avant.
+        Ok(team::build(
+            &month,
+            &data,
+            reports.get(&month),
+            &self.config(),
+            now,
+        ))
+    }
+
+    pub fn team_import(&self, month: &str, text: &str) -> Result<usize, String> {
+        let _one = self.configuring.lock().unwrap_or_else(|e| e.into_inner());
+        team::import_report(month, text, trace_core::util::now_ms())
+    }
+
+    pub fn team_remove_report(&self, month: &str) -> Result<(), String> {
+        let _one = self.configuring.lock().unwrap_or_else(|e| e.into_inner());
+        team::remove_report(month)
     }
 
     pub fn calibrate(&self, gauge_id: &str, percent: f64) -> Result<(), String> {

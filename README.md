@@ -463,6 +463,38 @@ code, no conversation, no session identifier.
 The **By computer** card appears after the first import. Removing a computer, in
 the settings, removes everything it brought.
 
+## Team view
+
+For whoever administers an organization: what each person cost, one calendar
+month at a time. Off by default (settings, **Show the Team view**). Nothing is
+installed on anyone's computer and there is no TRACE server: the figures come
+from the providers, with the administrator's own keys.
+
+| You pay for | What to provide | What you get |
+|---|---|---|
+| Anthropic API (Console) | the Anthropic Admin key | billed cost and tokens, per person and model |
+| Claude Enterprise | an Analytics key (`read:analytics`, created by the primary owner) | the same |
+| Claude Team | the spend report CSV, exported by hand for the month | spend and tokens, per person and model |
+| OpenAI API | the OpenAI Admin key | billed cost per person, tokens per person and model |
+
+- **Seat prices are not included.** On seat-based plans, the providers only
+  report usage beyond the seats. TRACE says so rather than guess the rest.
+- **One person, one line**: accounts are joined by e-mail across providers.
+  API keys, service accounts and unattributed spend are listed apart, inside the
+  total but outside the per-person average.
+- **Nothing is counted twice.** These figures never enter the index, the totals
+  or the gauges, and a spend report is set aside when the Enterprise API already
+  covers the month.
+- **A spend report doesn't say which days it covers**: export the month you are
+  looking at. Its exact header row isn't documented; a file whose columns or
+  numbers aren't recognized is refused whole.
+- **ChatGPT Business and Enterprise (Codex) are not covered**: no documented
+  per-person cost source was found.
+
+Names are hidden until you choose to show them, on screen and in the CSV export.
+This is personal data about other people: inform them, and check what your local
+law requires, before using it.
+
 ## Privacy
 
 Everything is local. The logs analyzed contain your code and your
@@ -475,6 +507,7 @@ The network requests, exhaustively:
 | `api.anthropic.com/api/oauth/usage` | every 15 min, if Claude Code is connected | the OAuth token already present on the machine |
 | `api.anthropic.com` (organization reports) | every 15 min, **if** an Admin key is configured | the Admin key |
 | `api.openai.com` (organization report) | same | the Admin key |
+| `api.anthropic.com`, `api.openai.com` (cost per person) | when you open the Team view, **if** you turned it on and configured a key | the matching key |
 | `api.github.com` | at startup then once a day, if `checkUpdates` is enabled | nothing beyond the IP address and installed version |
 
 The last one is the only one added without being asked for, and it's a
@@ -487,6 +520,9 @@ notification and a link.
 - **The history export** is the only file that carries your project names out of
   the index, and only when you ask. It is written to Downloads by the app, or
   where you say by the CLI, readable by your account alone.
+- **The Team view** keeps what the APIs return in memory only. An imported spend
+  report stays in `team.json` (`0600`), e-mail addresses included, until you
+  remove it. With names hidden, the interface never receives them.
 - **Launch at login** adds one entry to the system's startup list (registry
   `Run` key on Windows, LaunchAgent on macOS, autostart entry on Linux), only
   when the setting is on, and removes it when it's turned off.
@@ -545,6 +581,7 @@ crates/trace-core/src/
   provenance.rs  who measures what, and who wins when two sources overlap
   present.rs     what the menu bar displays — pure logic, hence testable
   store.rs       preferences (JSON) and the index (SQLite)
+  team.rs        cost per person, from the organization APIs or a spend report
   secrets.rs     Admin keys, in the system keychain
 crates/trace-cli/  the `trace` binary
 src-tauri/src/     menu-bar icon, popover, dashboard, generated PNG icons

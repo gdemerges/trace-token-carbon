@@ -75,6 +75,7 @@ pub fn config_get(state: State<'_, AppState>) -> Value {
             json!({
                 "anthropic": c.anthropic_admin_key.is_some(),
                 "openai": c.openai_admin_key.is_some(),
+                "analytics": c.claude_analytics_key.is_some(),
             }),
         );
         o.insert(
@@ -301,6 +302,48 @@ pub fn machine_remove(app: AppHandle, state: State<'_, AppState>, id: String) ->
         }
         Err(e) => json!({ "ok": false, "error": e }),
     }
+}
+
+/// La vue Équipe, pour un mois (`AAAA-MM`). Rend `{ ok, report }` ou `{ ok, error }`.
+#[tauri::command(async)]
+pub fn team_get(state: State<'_, AppState>, month: Option<String>, force: bool) -> Value {
+    match state.team(month.as_deref(), force) {
+        Ok(r) => json!({ "ok": true, "report": r }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
+/// Rattache un rapport de dépenses à un mois. Comme pour un poste importé,
+/// l'interface en envoie le contenu et ne désigne jamais un chemin.
+#[tauri::command(async)]
+pub fn team_import(state: State<'_, AppState>, month: String, content: String) -> Value {
+    match state.team_import(&month, &content) {
+        Ok(people) => json!({ "ok": true, "people": people }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
+#[tauri::command(async)]
+pub fn team_report_remove(state: State<'_, AppState>, month: String) -> Value {
+    match state.team_remove_report(&month) {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
+/// Le mois affiché, en CSV. Les noms y sont masqués s'ils le sont à l'écran.
+#[tauri::command(async)]
+pub fn team_export(state: State<'_, AppState>, month: String) -> Value {
+    export_result((|| {
+        let rows = trace_core::team::export_rows(&state.team(Some(&month), false)?);
+        let path = save_export(
+            &format!("trace-team-{month}"),
+            "",
+            "csv",
+            &trace_core::aggregate::to_csv(&rows),
+        )?;
+        Ok(json!({ "ok": true, "rows": rows.len() - 1, "filePath": path.to_string_lossy() }))
+    })())
 }
 
 #[tauri::command]

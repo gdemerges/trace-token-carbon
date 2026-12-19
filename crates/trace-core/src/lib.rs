@@ -23,6 +23,7 @@ pub mod report_md;
 pub mod secrets;
 pub mod store;
 pub mod subscription;
+pub mod team;
 pub mod update;
 pub mod util;
 

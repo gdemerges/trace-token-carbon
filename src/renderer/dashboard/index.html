@@ -30,6 +30,8 @@
   .topbar .legend { white-space: nowrap; }
   @media (max-width: 960px) { #horizon { display: none; } }
   .spacer { margin-left: auto; }
+  /* Ce que la vue choisie ne montre pas. */
+  .seg[hidden], .hero[hidden], main[hidden], .menu-wrap[hidden], #horizon[hidden] { display: none; }
 
   .seg { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--panel-hi); }
   .seg button { padding: 3px 10px; font-size: 12px; border-radius: 5px; color: var(--ink-dim); }
@@ -134,6 +136,18 @@
     .fig { padding: 11px 12px 13px; }
     .fig .v { font-size: 22px; }
   }
+
+  .team-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .team-tools select { width: auto; }
+  .team-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 24px; }
+  .team-figures .v { font-size: 26px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em; }
+  .team-figures .k { font-size: 12px; color: var(--ink-dim); }
+  .team-share { width: 22%; }
+  .team-share .track { height: 5px; background: var(--panel-hi); border-radius: 3px; overflow: hidden; }
+  .team-share .track i { display: block; height: 100%; background: var(--cost); border-radius: 3px; }
+  .team-group td { padding-top: 16px; font-size: 12px; color: var(--ink-faint); }
+  .team-src { flex-wrap: wrap; }
+  .team-src .btn { margin-left: 10px; }
 
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th { font-size: 12px; font-weight: 400; white-space: nowrap; color: var(--ink-faint);
@@ -330,6 +344,9 @@
        saisissent. -->
   <div class="topbar" data-tauri-drag-region>
     <span class="wordmark" data-tauri-drag-region>TRACE</span>
+    <div class="seg" id="view-seg" role="group" aria-label="Vue" data-i18n-aria="ui.view" hidden>
+      <button data-view="mine" data-i18n="ui.view.mine">Ce poste</button><button data-view="team" data-i18n="ui.view.team">Équipe</button>
+    </div>
     <div class="seg" id="range-seg" role="group" aria-label="Période" data-i18n-aria="ui.period">
       <button data-days="1" data-i18n="ui.range.1">24 h</button><button data-days="7" data-i18n="ui.range.7">7 j</button>
       <button data-days="30" data-i18n="ui.range.30">30 j</button><button data-days="90" data-i18n="ui.range.90">90 j</button>
@@ -339,7 +356,7 @@
     <span class="spacer" data-tauri-drag-region></span>
     <span class="legend" id="updated" data-tauri-drag-region></span>
     <button class="icon-btn" id="refresh" title="Actualiser" data-i18n-title="ui.refresh" data-i18n-aria="ui.refresh"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9L13.5 5.7M13.5 2.5v3.2h-3.2"/></svg></button>
-    <div class="menu-wrap">
+    <div class="menu-wrap" id="export-wrap">
       <button class="menu-btn" id="export" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu"><span data-i18n="ui.export">Exporter</span><svg class="ico chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5 5 7l3.5-3.5"/></svg></button>
       <div class="menu" id="export-menu" role="menu" aria-labelledby="export" hidden>
         <button role="menuitem" tabindex="-1" data-export="csv" data-i18n="ui.exportCsvShort">Données (CSV)</button>
@@ -361,6 +378,7 @@
   </div>
 
   <main id="main"></main>
+  <main id="team" style="padding-top:22px" hidden></main>
 
   <dialog id="settings">
     <div class="dlg-head"><h2 data-i18n="ui.settings">Réglages</h2><span class="spacer"></span>

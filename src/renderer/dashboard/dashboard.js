@@ -14,6 +14,7 @@ import { machinesCard } from './cards/machines.js';
 import { sourcesCard, reconciliationCard } from './cards/sources.js';
 import { carbonCard } from './cards/carbon.js';
 import { methodologyCard } from './cards/methodology.js';
+import { loadTeam, renderTeam } from './team.js';
 
 // Les feux de macOS recouvrent la barre ; ailleurs, rien à éviter.
 if (/mac/i.test(navigator.platform || '')) document.documentElement.classList.add('mac');
@@ -30,9 +31,13 @@ const ctx = {
   /** La barre dont l'infobulle est ouverte : le graphique est refait à chaque rendu. */
   chartActive: null,
   annexOpen: false,
+  /** 'mine' : ce poste ; 'team' : l'organisation, si la vue est activée. */
+  view: 'mine',
+  /** Le mois choisi et ce qu'il a rendu. Voir `team.js`. */
+  team: { month: null, report: null, error: null, loading: false },
   /** Appelée après chaque rendu, par les réglages quand ils sont ouverts. */
   afterRender: null,
-  load, render, requestRender, releaseRender,
+  load, render, requestRender, releaseRender, reloadTeam,
 };
 
 // ---------------------------------------------------------------------------
@@ -135,14 +140,38 @@ function render() {
   const active = ctx.chartActive;
 
   renderUpdate();
-  renderHero(ctx);
-  ctx.chartActive = active;
-  renderCards();
+  showView();
+  if (ctx.view === 'mine') {
+    renderHero(ctx);
+    ctx.chartActive = active;
+    renderCards();
+  }
 
   if (focused) {
     [...document.querySelectorAll('[data-keep]')].find((el) => el.dataset.keep === focused)?.focus({ preventScroll: true });
   }
   ctx.afterRender?.();
+}
+
+/** Ne montre que la vue choisie ; désactivée, la vue Équipe rend la main. */
+function showView() {
+  const enabled = !!ctx.snap.config.team?.enabled;
+  if (!enabled) ctx.view = 'mine';
+  const team = ctx.view === 'team';
+  $('#view-seg').hidden = !enabled;
+  for (const b of document.querySelectorAll('#view-seg button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.view === ctx.view));
+  }
+  $('#team').hidden = !team;
+  // La période, l'export et l'horizon ne décrivent que ce poste.
+  for (const sel of ['.hero', '#main', '#range-seg', '#horizon', '#export-wrap']) $(sel).hidden = team;
+}
+
+/** Relit la vue Équipe si elle est à l'écran, après un réglage ou une clé. */
+function reloadTeam() {
+  if (ctx.view === 'team') return loadTeam(ctx);
+  ctx.team.report = null;
+  return null;
 }
 
 function renderCards() {
@@ -205,6 +234,18 @@ function renderUpdate() {
 // Barre d'outils
 // ---------------------------------------------------------------------------
 
+$('#view-seg').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.dataset.view === ctx.view) return;
+  ctx.view = b.dataset.view;
+  render();
+  window.scrollTo?.(0, 0);
+  if (ctx.view !== 'team') return;
+  // Déjà lu, le mois s'affiche aussitôt ; le cœur dira s'il faut le relire.
+  renderTeam(ctx);
+  loadTeam(ctx);
+};
+
 $('#range-seg').onclick = async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -216,6 +257,11 @@ $('#range-seg').onclick = async (e) => {
 };
 $('#refresh').onclick = (e) =>
   withPending(e.currentTarget, null, async () => {
+    if (ctx.view === 'team') {
+      await loadTeam(ctx, { force: true });
+      if (!ctx.team.error) toast(t('toast.refreshed'));
+      return;
+    }
     const before = ctx.snap && ctx.snap.liveStatus ? ctx.snap.liveStatus.ageMs : null;
     // Dépassé par une demande plus récente, ce relevé n'est plus à l'écran :
     // ce n'est pas à lui de dire où l'on en est.

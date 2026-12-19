@@ -382,9 +382,14 @@ pub fn snapshot(state: &State, opts: &SnapshotOptions) -> Snapshot {
             safe_config.anthropic_admin_key.is_some(),
         ),
         ("openai".to_string(), safe_config.openai_admin_key.is_some()),
+        (
+            "analytics".to_string(),
+            safe_config.claude_analytics_key.is_some(),
+        ),
     ]);
     safe_config.anthropic_admin_key = None;
     safe_config.openai_admin_key = None;
+    safe_config.claude_analytics_key = None;
 
     Snapshot {
         generated_at: now_ms(),

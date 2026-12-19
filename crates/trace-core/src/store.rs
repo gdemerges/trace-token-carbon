@@ -86,12 +86,17 @@ pub fn index_path() -> PathBuf {
 pub fn legacy_index_path() -> PathBuf {
     ensure_dir().join("index.json")
 }
+/// Les rapports de dépenses importés dans la vue Équipe. Hors de l'index : voir
+/// [`crate::team`].
+pub fn team_path() -> PathBuf {
+    ensure_dir().join("team.json")
+}
 pub fn owner_path() -> PathBuf {
     ensure_dir().join("owner.json")
 }
 
 /// Écriture atomique : fichier temporaire, permissions, puis `rename`.
-fn write_atomic(file: &PathBuf, data: &str, _mode: u32) -> std::io::Result<()> {
+pub(crate) fn write_atomic(file: &PathBuf, data: &str, _mode: u32) -> std::io::Result<()> {
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&tmp, data)?;
     #[cfg(unix)]
@@ -142,6 +147,17 @@ pub struct Subscriptions {
     pub openai: Option<f64>,
 }
 
+/// La vue Équipe. Éteinte par défaut, noms masqués par défaut : elle montre la
+/// consommation d'autres personnes, et c'est à l'administrateur de le décider.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TeamConfig {
+    pub enabled: bool,
+    pub show_names: bool,
+    /// Plafond mensuel par personne, en dollars.
+    pub budget_usd: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
@@ -156,6 +172,9 @@ pub struct Config {
     pub anthropic_admin_key: Option<String>,
     #[serde(skip_serializing)]
     pub openai_admin_key: Option<String>,
+    /// La clé `read:analytics` de Claude Enterprise, pour la seule vue Équipe.
+    #[serde(skip_serializing)]
+    pub claude_analytics_key: Option<String>,
     pub api_lookback_days: i64,
     // --- Carbone ---
     pub carbon: CarbonConfig,
@@ -171,6 +190,7 @@ pub struct Config {
     /// pas de budget : rien n'est calculé, rien n'est affiché.
     pub budget_monthly_usd: Option<f64>,
     pub subscriptions: Subscriptions,
+    pub team: TeamConfig,
     // --- Interface ---
     /// `auto` suit la langue du système ; `fr` ou `en` la forcent.
     pub locale: String,
@@ -210,6 +230,7 @@ impl Default for Config {
             disabled_sources: Vec::new(),
             anthropic_admin_key: None,
             openai_admin_key: None,
+            claude_analytics_key: None,
             api_lookback_days: 30,
             carbon: CarbonConfig {
                 grid_key: "us-average".into(),
@@ -225,6 +246,7 @@ impl Default for Config {
             },
             budget_monthly_usd: None,
             subscriptions: Subscriptions::default(),
+            team: TeamConfig::default(),
             locale: "auto".into(),
             shortcut: "CommandOrControl+Alt+T".into(),
             launch_at_login: false,
@@ -247,6 +269,7 @@ impl Config {
         match provider {
             "anthropic" => self.anthropic_admin_key.as_deref(),
             "openai" => self.openai_admin_key.as_deref(),
+            "analytics" => self.claude_analytics_key.as_deref(),
             _ => None,
         }
     }
@@ -255,6 +278,7 @@ impl Config {
         match provider {
             "anthropic" => Some(&mut self.anthropic_admin_key),
             "openai" => Some(&mut self.openai_admin_key),
+            "analytics" => Some(&mut self.claude_analytics_key),
             _ => None,
         }
     }
@@ -268,6 +292,7 @@ impl Config {
     pub fn carry_secrets_from(&mut self, other: &Config) {
         self.anthropic_admin_key = other.anthropic_admin_key.clone();
         self.openai_admin_key = other.openai_admin_key.clone();
+        self.claude_analytics_key = other.claude_analytics_key.clone();
         self.unmigrated_keys = other.unmigrated_keys;
     }
 }
@@ -310,6 +335,7 @@ pub fn save_config(config: &Config) -> std::io::Result<()> {
             for (field, key) in [
                 ("anthropicAdminKey", &config.anthropic_admin_key),
                 ("openaiAdminKey", &config.openai_admin_key),
+                ("claudeAnalyticsKey", &config.claude_analytics_key),
             ] {
                 if let Some(k) = key {
                     obj.insert(field.into(), serde_json::Value::from(k.as_str()));

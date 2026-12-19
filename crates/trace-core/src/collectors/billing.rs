@@ -40,7 +40,7 @@ fn agent() -> ureq::Agent {
 }
 
 /// Exécute une requête et rend le corps JSON, ou un message exploitable.
-fn fetch(req: ureq::Request, provider: &str, hint_key: &str) -> Result<Value, String> {
+pub(crate) fn fetch(req: ureq::Request, provider: &str, hint_key: &str) -> Result<Value, String> {
     match req.call() {
         Ok(res) => res.into_json().map_err(|e| e.to_string()),
         Err(ureq::Error::Status(code, res)) => {
