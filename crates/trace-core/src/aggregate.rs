@@ -614,6 +614,16 @@ pub fn report(events: &[Event], opts: &Options) -> Report {
 // Export
 // ---------------------------------------------------------------------------
 
+/// Un texte qu'on n'a pas choisi — projet, modèle, personne — rendu inerte :
+/// ouvert dans un tableur, « =… » y deviendrait une formule.
+pub fn inert(s: String) -> String {
+    if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s
+    }
+}
+
 /// Lignes d'export, en format LONG : une ligne par (jour, source, modèle,
 /// projet), toutes colonnes renseignées.
 ///
@@ -681,10 +691,12 @@ pub fn export_rows(events: &[Event], opts: &Options) -> Vec<Vec<String>> {
             vec![
                 parts.first().unwrap_or(&"").to_string(),
                 parts.get(1).unwrap_or(&"").to_string(),
-                m.map(|m| m.label.clone())
-                    .unwrap_or_else(|| parts.get(2).unwrap_or(&"").to_string()),
+                inert(
+                    m.map(|m| m.label.clone())
+                        .unwrap_or_else(|| parts.get(2).unwrap_or(&"").to_string()),
+                ),
                 m.map(|m| m.provider.clone()).unwrap_or_default(),
-                parts.get(3).unwrap_or(&"").to_string(),
+                inert(parts.get(3).unwrap_or(&"").to_string()),
                 g.requests.to_string(),
                 g.tokens.input.to_string(),
                 g.tokens.output.to_string(),

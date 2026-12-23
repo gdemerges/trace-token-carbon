@@ -95,3 +95,30 @@ fn les_guillemets_internes_sont_doubles() {
     let rows = vec![vec!["a\"b".to_string(), "simple".to_string()]];
     assert_eq!(to_csv(&rows), "\"a\"\"b\",simple");
 }
+
+#[test]
+fn un_nom_de_projet_ne_devient_pas_une_formule() {
+    use trace_core::aggregate::{export_rows, Options};
+    use trace_core::collectors::Event;
+    use trace_core::util::{now_ms, Tokens};
+    let event = Event {
+        ts: now_ms() - 1000,
+        source: "claude-code".into(),
+        model: "@modele-inconnu".into(),
+        project: Some("=HYPERLINK(\"https://piege.example\")".into()),
+        session: None,
+        tokens: Tokens {
+            input: 10,
+            total: 10,
+            ..Tokens::empty()
+        },
+        requests: 1,
+        subagent: false,
+        compacted: None,
+        machine: None,
+    };
+    let rows = export_rows(&[event], &Options::default());
+    for cell in [&rows[1][2], &rows[1][4]] {
+        assert!(!cell.starts_with(['=', '@']), "{cell}");
+    }
+}

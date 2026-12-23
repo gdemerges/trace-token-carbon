@@ -15,6 +15,7 @@
 //! le seul auquel un rapport de dépenses puisse se rattacher, puisqu'il ne dit
 //! pas lui-même quels jours il couvre.
 
+use crate::aggregate::inert;
 use crate::collectors::billing::{self, has_key, ANTHROPIC, OPENAI};
 use crate::i18n::{t, tp};
 use crate::models::resolve_model;
@@ -859,15 +860,6 @@ fn display_name(m: &Member) -> String {
 
 /// Les lignes du CSV, avec les mêmes noms — ou la même absence — qu'à l'écran.
 pub fn export_rows(report: &TeamReport) -> Vec<Vec<String>> {
-    // Un nom est choisi par la personne : ouvert dans un tableur, « =… » y
-    // deviendrait une formule.
-    let inert = |s: String| {
-        if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-            format!("'{s}")
-        } else {
-            s
-        }
-    };
     let mut rows = vec![["month", "who", "kind", "cost_usd", "tokens", "models"]
         .map(str::to_string)
         .to_vec()];

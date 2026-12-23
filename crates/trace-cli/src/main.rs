@@ -11,7 +11,7 @@ use format::{co2, num, pad, pad_start, tokens, usd, water};
 use trace_core::core::{self, SnapshotOptions};
 use trace_core::history;
 use trace_core::i18n::{self, t, t1, tp};
-use trace_core::util::now_ms;
+use trace_core::util::{now_ms, write_private};
 
 /// Couleurs ANSI, désactivées hors terminal pour que `trace | grep` reste
 /// lisible et que `--json` soit analysable.
@@ -165,8 +165,9 @@ fn main() {
 
     let path_of = |flag: &str| args.iter().find_map(|a| a.strip_prefix(flag));
     if let Some(path) = path_of("--export-history=") {
-        let done = history::export(&state.events, now_ms())
-            .and_then(|text| write_private(path, &text).map_err(|e| format!("{path} : {e}")));
+        let done = history::export(&state.events, now_ms()).and_then(|text| {
+            write_private(std::path::Path::new(path), &text).map_err(|e| format!("{path} : {e}"))
+        });
         finish(done.map(|()| t1("cli.historyExported", "file", path)));
         return;
     }
@@ -461,20 +462,6 @@ fn finish(outcome: Result<String, String>) {
             std::process::exit(1);
         }
     }
-}
-
-/// Le fichier porte les noms des projets : lisible de son seul propriétaire.
-/// Refuse d'écraser, comme les exports de l'application.
-fn write_private(path: &str, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    opts.open(path)?.write_all(text.as_bytes())
 }
 
 /// Un coût inconnu ne doit pas se fondre dans un total en se faisant passer

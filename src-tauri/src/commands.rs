@@ -235,9 +235,21 @@ fn save_export(
         dirs::download_dir().unwrap_or_else(|| trace_core::util::home_dir().join("Downloads"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
-    let path = dir.join(format!("{stem}-{stamp}{suffix}.{ext}"));
-    std::fs::write(&path, content).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
+    let mut n = 1;
+    loop {
+        // Deux exports dans la même seconde : le second prend un numéro.
+        let again = if n > 1 {
+            format!("-{n}")
+        } else {
+            String::new()
+        };
+        let path = dir.join(format!("{stem}-{stamp}{again}{suffix}.{ext}"));
+        match trace_core::util::write_private(&path, content) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
 }
 
 fn export_result(res: Result<Value, String>) -> Value {
