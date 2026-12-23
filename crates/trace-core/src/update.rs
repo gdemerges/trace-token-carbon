@@ -116,7 +116,7 @@ pub fn pick_release(release: &Value, current: &str) -> Option<Update> {
     // dépôt, jamais une adresse arbitraire.
     let url = release["html_url"]
         .as_str()
-        .filter(|u| u.starts_with("https://github.com/"))
+        .filter(|u| u.starts_with(&format!("https://github.com/{REPO}/")))
         .unwrap_or(RELEASES_PAGE)
         .to_string();
 

@@ -207,3 +207,19 @@ fn un_import_non_ecrit_se_dit() {
     };
     assert!(history::import(&index(vec![]), &cfg, &file, now).is_err());
 }
+
+#[test]
+fn un_nom_importe_ne_pilote_pas_le_terminal() {
+    let p = Posts::new("controle");
+    let now = now_ms();
+    p.sit_at("windows");
+    let good = history::export(&[event(now - 2 * DAY, 100)], now - DAY).unwrap();
+    p.sit_at("mac");
+    let mut v: serde_json::Value = serde_json::from_str(&good).unwrap();
+    v["name"] = "\u{1b}[2JPC".into();
+    v["events"][0]["project"] = "tra\u{0}ce\u{7}".into();
+    let (next, done) =
+        history::import(&index(vec![]), &Config::default(), &v.to_string(), now).unwrap();
+    assert_eq!(done.name, "[2JPC");
+    assert_eq!(next.events[0].project.as_deref(), Some("trace"));
+}

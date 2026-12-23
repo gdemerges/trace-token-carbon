@@ -81,6 +81,17 @@ fn une_url_qui_ne_vient_pas_de_github_est_remplacee() {
 }
 
 #[test]
+fn un_autre_depot_github_est_remplace_aussi() {
+    for url in [
+        "https://github.com/quelqu-un/autre/releases/tag/v9.9.9",
+        "https://github.com/gdemerges/trace-token-carbon-piege/releases",
+    ] {
+        let found = pick_release(&json!({ "tag_name": "v9.9.9", "html_url": url }), "0.1.0");
+        assert_eq!(found.unwrap().url, RELEASES_PAGE);
+    }
+}
+
+#[test]
 fn les_notes_sont_bornees_et_coupees_sur_un_caractere_entier() {
     let long = "é".repeat(1000);
     let found = pick_release(&json!({ "tag_name": "v9.9.9", "body": long }), "0.1.0").unwrap();

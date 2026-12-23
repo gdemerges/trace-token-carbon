@@ -150,7 +150,14 @@ fn parse(text: &str, now: i64) -> Result<HistoryFile, String> {
         return Err(t("history.newer"));
     }
     let mut file: HistoryFile = serde_json::from_value(raw).map_err(|_| unreadable())?;
-    file.name = file.name.trim().chars().take(80).collect();
+    // Le fichier vient d'ailleurs, et ces noms s'affichent aussi au terminal :
+    // un caractère de contrôle y piloterait l'affichage.
+    let printable = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+    file.name = printable(&file.name).trim().chars().take(80).collect();
+    for e in &mut file.events {
+        e.model = printable(&e.model);
+        e.project = e.project.as_deref().map(printable);
+    }
     let id_ok = file.id.len() == 32 && file.id.bytes().all(|b| b.is_ascii_hexdigit());
     // Un jour de marge pour des horloges mal accordées.
     let date_ok = file.exported_at > 0 && file.exported_at <= now + 86_400_000;
