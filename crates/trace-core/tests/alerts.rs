@@ -219,3 +219,22 @@ fn une_fenetre_glissante_rearme_a_l_heure_pas_a_la_minute() {
     c.starts_at = T0 + H; // une heure plus tard
     assert_ne!(alerts::window_key(&a), alerts::window_key(&c));
 }
+
+#[test]
+fn une_reinitialisation_qui_bouge_d_une_seconde_ne_rearme_rien() {
+    let cfg = config();
+    let mut state: Fired = HashMap::new();
+    let mut step = |resets_at: i64| {
+        let g = Gauge {
+            resets_at: Some(resets_at),
+            ..gauge(82.0)
+        };
+        let r = alerts::evaluate(&[g], &cfg, &state, T0);
+        state = r.state.clone();
+        thresholds(&r)
+    };
+    assert_eq!(step(T0 + H), vec!["80"]);
+    assert_eq!(step(T0 + H + 1000), Vec::<String>::new());
+    assert_eq!(step(T0 + H - 1000), Vec::<String>::new());
+    assert_eq!(step(T0 + 6 * H), vec!["80"], "la fenêtre suivante réarme");
+}

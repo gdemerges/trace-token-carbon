@@ -419,3 +419,27 @@ fn une_fenetre_longue_n_est_pas_consommable_d_une_traite() {
     );
     assert!(p.in_ms > 5.0 * 3_600_000.0);
 }
+
+#[test]
+fn un_releve_direct_dont_la_fenetre_est_refermee_ne_s_affiche_plus() {
+    let now = trace_core::util::now_ms();
+    let events = vec![ev(now - H, 1000)];
+    let mut old = rejection(now - 10 * H, now - 6 * H, Cause::Window);
+    old.source = "anthropic-oauth".into();
+    old.used_percent = Some(94.0);
+    let gs = compute_gauges(&events, &[old], &Config::default(), now);
+    let g = five_hour(&gs);
+    // 94 % de la fenêtre d'avant : ni un taux, ni de quoi alerter.
+    assert_eq!(g.percent, None);
+    assert!(g.rolling);
+    assert_eq!(g.resets_at, None);
+}
+
+#[test]
+fn un_plafond_nul_ne_donne_pas_de_pourcentage() {
+    let now = trace_core::util::now_ms();
+    let mut cfg = Config::default();
+    cfg.limits.insert("five_hour".into(), 0.0);
+    let gs = compute_gauges(&[ev(now - H, 1000)], &[], &cfg, now);
+    assert_eq!(five_hour(&gs).percent, None);
+}

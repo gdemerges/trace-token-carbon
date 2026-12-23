@@ -248,7 +248,9 @@ the API. In decreasing order of reliability:
      the cached reading is recent;
    - past 45 minutes, the value stays displayed — it's the best information
      available — but the interface announces its age instead of presenting
-     it as current. **A dated figure beats a false estimate**;
+     it as current. **A dated figure beats a false estimate** — until its
+     window resets: it then describes nothing, and is dropped until the next
+     reading;
    - **the cadence is announced**: the gauge shows the reading's age *and*
      the next reading's due time ("live · 4 min ago · next in 11 min"). A
      figure frozen for a quarter hour would otherwise read as an outage,

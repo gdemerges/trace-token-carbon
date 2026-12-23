@@ -49,6 +49,9 @@ pub const MIN_INTERVAL_MS: i64 = 15 * 60 * 1000;
 pub const BACKOFF_RATE_LIMIT_MS: i64 = 10 * 60 * 1000;
 pub const BACKOFF_TRANSIENT_MS: i64 = 45 * 1000;
 const BACKOFF_MAX_MS: i64 = 60 * 60 * 1000;
+/// `Retry-After` fait autorité, mais pas au point de geler le relevé pour des
+/// semaines sur une valeur aberrante : l'attente est persistée.
+const RETRY_AFTER_MAX_S: i64 = 24 * 3600;
 
 /// Au-delà, la valeur en cache cesse d'être présentée comme « en direct ».
 pub const FRESH_MS: i64 = 45 * 60 * 1000;
@@ -192,9 +195,12 @@ fn percent_of(o: &serde_json::Map<String, Value>) -> Option<f64> {
         "percent",
     ] {
         if let Some(v) = o.get(k).and_then(Value::as_f64) {
-            // Certaines API rendent une fraction (0..1), d'autres un
-            // pourcentage. Les confondre donnerait 0,8 % au lieu de 80 %.
-            return Some(if (0.0..=1.0).contains(&v) {
+            // `utilization` ne dit pas son unité : strictement entre 0 et 1,
+            // c'est une fraction. 1 est bien 1 %, et non 100 % : le serveur
+            // rend des pourcentages entiers, et une fenêtre à peine entamée
+            // s'affichait pleine. Un champ nommé « percent » n'est jamais une
+            // fraction.
+            return Some(if k == "utilization" && v > 0.0 && v < 1.0 {
                 v * 100.0
             } else {
                 v
@@ -471,7 +477,7 @@ pub fn collect(min_interval: i64, persisted: Option<&LiveState>) -> Collected {
             return with_cache(|c| {
                 c.state.failures += 1;
                 let wait = match retry_after {
-                    Some(s) if s > 0 => s * 1000,
+                    Some(s) if s > 0 => s.min(RETRY_AFTER_MAX_S) * 1000,
                     _ => backoff_for(c.state.failures, base),
                 };
                 c.state.retry_after = now_ms() + wait;

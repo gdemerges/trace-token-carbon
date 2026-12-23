@@ -58,6 +58,17 @@ fn une_fraction_zero_un_est_convertie_en_pourcentage() {
 }
 
 #[test]
+fn un_pour_cent_n_est_pas_une_fenetre_pleine() {
+    // Le serveur rend des pourcentages (94.0, 11.0) : au début d'une fenêtre,
+    // 1.0 s'affichait 100 % et déclenchait les deux alertes.
+    let one =
+        |field: &str, v: f64| extract_windows(&json!({ "five_hour": { field: v } }))[0].percent;
+    assert_eq!(one("utilization", 1.0), 1.0);
+    assert_eq!(one("utilization", 0.0), 0.0);
+    assert_eq!(one("used_percent", 0.5), 0.5, "le nom dit déjà l'unité");
+}
+
+#[test]
 fn cent_pour_cent_reste_cent_et_n_est_pas_pris_pour_une_fraction() {
     // La frontière du test précédent : 1 est ambigu, 100 ne l'est pas.
     let w = extract_windows(&json!({ "five_hour": { "used_percent": 100 } }));

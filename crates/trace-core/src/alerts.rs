@@ -53,6 +53,32 @@ pub fn window_key(g: &Gauge) -> String {
     }
 }
 
+/// Écart en deçà duquel deux réinitialisations sont la même. Le fournisseur
+/// la recalcule à chaque relevé, et elle bouge d'une seconde de l'un à l'autre :
+/// une alerte déjà émise repartait. La plus courte fenêtre dure cinq heures.
+const SAME_RESET_MS: i64 = 5 * 60 * 1000;
+
+/// La clé sous laquelle cette fenêtre est déjà connue, sinon la sienne.
+fn known_key(g: &Gauge, state: &Fired) -> String {
+    let own = window_key(g);
+    let Some(resets_at) = g.resets_at.filter(|r| *r != 0) else {
+        return own;
+    };
+    if state.contains_key(&own) {
+        return own;
+    }
+    state
+        .keys()
+        .find(|k| {
+            k.strip_prefix(g.id.as_str())
+                .and_then(|rest| rest.strip_prefix('@'))
+                .and_then(|at| at.parse::<i64>().ok())
+                .is_some_and(|at| (at - resets_at).abs() < SAME_RESET_MS)
+        })
+        .cloned()
+        .unwrap_or(own)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Notification {
@@ -127,7 +153,7 @@ pub fn evaluate(gauges: &[Gauge], config: &Config, state: &Fired, now: i64) -> O
             continue;
         }
 
-        let key = window_key(g);
+        let key = known_key(g, state);
         let already: HashSet<&str> = state
             .get(&key)
             .map(|v| v.iter().map(String::as_str).collect())

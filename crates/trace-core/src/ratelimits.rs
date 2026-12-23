@@ -487,7 +487,10 @@ pub fn compute_gauges(events: &[Event], quota: &[Quota], config: &Config, now: i
                 .filter(|q| {
                     q.source == "anthropic-oauth" && q.kind == w.id && q.used_percent.is_some()
                 })
-                .max_by_key(|q| q.ts);
+                .max_by_key(|q| q.ts)
+                // La fenêtre relevée s'est refermée depuis : son taux ne décrit
+                // plus rien, et 94 % d'hier déclencherait une alerte aujourd'hui.
+                .filter(|q| q.resets_at == 0 || q.resets_at > now);
             let live_age = live.map(|q| now - q.ts);
             let live_fresh = live_age.is_some_and(|a| a < LIVE_FRESH_MS);
 
@@ -497,7 +500,12 @@ pub fn compute_gauges(events: &[Event], quota: &[Quota], config: &Config, now: i
                 continue;
             }
 
-            let configured = config.limits.get(w.id).copied();
+            // Un plafond nul ou négatif ne se divise pas.
+            let configured = config
+                .limits
+                .get(w.id)
+                .copied()
+                .filter(|l| l.is_finite() && *l > 0.0);
             let meta = config.limit_meta.get(w.id);
             let meta_source = meta.and_then(|m| m.source.as_deref());
             let calibrated = calibrate_from_rejections(&claude_events, quota, w.id, w.hours);
