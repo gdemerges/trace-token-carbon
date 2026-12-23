@@ -45,9 +45,12 @@ const FANCY: Colors = Colors {
 };
 
 fn is_tty() -> bool {
-    // Pas de dépendance pour une question aussi simple : la variable est posée
-    // par tous les terminaux, et son absence signifie une redirection.
-    std::env::var_os("TERM").is_some() && std::env::var_os("NO_COLOR").is_none()
+    // `TERM` ne suffit pas : la variable reste posée quand la sortie part dans
+    // un tube ou un fichier.
+    use std::io::IsTerminal;
+    std::io::stdout().is_terminal()
+        && std::env::var_os("TERM").is_some()
+        && std::env::var_os("NO_COLOR").is_none()
 }
 
 /// Jauge en blocs, même vocabulaire visuel que l'interface graphique.
@@ -129,7 +132,7 @@ fn main() {
     let lang_arg = args.iter().find_map(|a| a.strip_prefix("--lang="));
     let env_lang = ["LC_ALL", "LANGUAGE", "LANG"]
         .iter()
-        .find_map(|k| std::env::var(k).ok())
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
         .unwrap_or_default();
     // Une seule lecture : elle interroge le trousseau, qui peut demander une
     // autorisation à l'utilisateur.
