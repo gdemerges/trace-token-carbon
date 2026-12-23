@@ -65,6 +65,16 @@ fn n(v: &Value) -> i64 {
     v.as_i64().unwrap_or(0)
 }
 
+/// Le premier jour demandé, à minuit UTC.
+///
+/// Les seaux sont des journées UTC. Partir de l'heure courante pouvait rendre
+/// un premier jour tronqué, qui REMPLACE dans l'index la journée complète.
+pub fn first_day(now: chrono::DateTime<chrono::Utc>, lookback_days: i64) -> i64 {
+    const DAY_S: i64 = 86_400;
+    let days = lookback_days.clamp(1, 1095);
+    (now.timestamp().div_euclid(DAY_S) - days) * DAY_S
+}
+
 /// Horodatage d'un seau, quel que soit le nom que l'API lui donne.
 fn bucket_ts(b: &Value) -> i64 {
     ["starting_at", "start_time"]
@@ -123,7 +133,8 @@ pub fn collect_anthropic(key: Option<&str>, lookback_days: i64) -> Collected {
     };
 
     let ending = chrono::Utc::now();
-    let starting = ending - chrono::Duration::days(lookback_days.max(1));
+    let starting =
+        chrono::DateTime::from_timestamp(first_day(ending, lookback_days), 0).unwrap_or(ending);
     let range = [
         ("starting_at", starting.to_rfc3339()),
         ("ending_at", ending.to_rfc3339()),
@@ -183,7 +194,7 @@ pub fn collect_openai(key: Option<&str>, lookback_days: i64) -> Collected {
     };
 
     let end_time = now_ms() / 1000;
-    let start_time = end_time - lookback_days.max(1) * 86_400;
+    let start_time = first_day(chrono::Utc::now(), lookback_days);
 
     let a = agent();
     let mut page: Option<String> = None;

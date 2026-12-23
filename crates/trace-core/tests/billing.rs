@@ -161,3 +161,17 @@ fn une_cle_vide_ne_compte_pas_comme_une_cle() {
     assert!(!has_key(Some("   ")));
     assert!(has_key(Some("sk-ant-admin-factice")));
 }
+
+#[test]
+fn la_periode_demandee_commence_a_minuit_utc() {
+    use trace_core::collectors::billing::first_day;
+    let now = chrono::DateTime::parse_from_rfc3339("2026-09-15T17:42:09Z")
+        .unwrap()
+        .to_utc();
+    let day = |n| chrono::DateTime::from_timestamp(first_day(now, n), 0).unwrap();
+    // Un premier jour tronqué remplacerait dans l'index la journée complète.
+    assert_eq!(day(30).to_rfc3339(), "2026-08-16T00:00:00+00:00");
+    // Une valeur démesurée dans `config.json` arrêtait l'application.
+    assert_eq!(day(i64::MAX), day(1095));
+    assert_eq!(day(-5), day(1));
+}

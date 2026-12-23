@@ -12,6 +12,8 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 const DAY_MS: i64 = 86_400_000;
+/// Dix ans : plus loin que tout journal.
+const MAX_RANGE_DAYS: i64 = 3650;
 
 /// Clé de secours contre le doublon.
 ///
@@ -310,7 +312,13 @@ pub fn snapshot(state: &State, opts: &SnapshotOptions) -> Snapshot {
     let days = if opts.all {
         None
     } else {
-        Some(opts.days.unwrap_or(config.default_range_days))
+        // Bornée : `--days=` accepte n'importe quel nombre, et la période se
+        // multiplie en millisecondes.
+        Some(
+            opts.days
+                .unwrap_or(config.default_range_days)
+                .clamp(1, MAX_RANGE_DAYS),
+        )
     };
     let from = match days {
         Some(d) => to - d * DAY_MS,
