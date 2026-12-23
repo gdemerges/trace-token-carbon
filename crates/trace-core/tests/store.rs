@@ -700,3 +700,140 @@ fn un_index_d_avant_les_sous_agents_est_relu_sans_rien_perdre() {
     assert!(idx.collectors.is_empty());
     assert_eq!(idx.events.len(), 1);
 }
+
+#[test]
+fn une_retention_nulle_ou_demesuree_n_efface_rien() {
+    for days in [0, -1, i64::MAX] {
+        let _s = Sandbox::new("retention-limite");
+        let now = trace_core::util::now_ms();
+        let config = Config {
+            retention_days: days,
+            compact_after_days: i64::MAX,
+            ..Config::default()
+        };
+        let old = event(now - 4000 * DAY_MS, 10);
+        let saved = store::save_index(index_with(vec![old]), &config);
+        assert_eq!(saved.events.len(), 1, "rétention {days}");
+        assert_eq!(store::load_index(&config).events.len(), 1);
+    }
+}
+
+#[test]
+fn une_ligne_illisible_reste_dans_la_base() {
+    let _s = Sandbox::new("ligne-future");
+    let now = trace_core::util::now_ms();
+    let config = Config::default();
+    store::save_index(index_with(vec![event(now - 1, 10)]), &config);
+    let count = || -> i64 {
+        rusqlite::Connection::open(store::index_path())
+            .unwrap()
+            .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
+            .unwrap()
+    };
+    rusqlite::Connection::open(store::index_path())
+        .unwrap()
+        .execute(
+            "INSERT INTO events (id, ts, data) VALUES ('futur', 1, '{\"v\":3}')",
+            [],
+        )
+        .unwrap();
+
+    let mut idx = store::load_index(&config);
+    assert_eq!(idx.events.len(), 1, "écartée à la lecture");
+    idx.events = vec![event(now, 20)];
+    store::save_index(idx, &config);
+    assert_eq!(count(), 2, "l'ancienne est retirée, l'illisible reste");
+}
+
+#[test]
+fn une_base_vide_ne_masque_pas_l_ancien_index() {
+    let _s = Sandbox::new("base-vide");
+    let config = Config::default();
+    let old = index_with(vec![event(trace_core::util::now_ms(), 33)]);
+    std::fs::write(
+        store::legacy_index_path(),
+        serde_json::to_string(&old).unwrap(),
+    )
+    .unwrap();
+    // La première écriture a créé le fichier, puis échoué.
+    std::fs::write(store::index_path(), b"").unwrap();
+    assert_eq!(store::load_index(&config).events.len(), 1);
+}
+
+#[test]
+fn une_base_sans_version_mais_pleine_n_est_pas_ecrasee() {
+    let _s = Sandbox::new("sans-version");
+    let config = Config::default();
+    let now = trace_core::util::now_ms();
+    store::save_index(index_with(vec![event(now, 10)]), &config);
+    rusqlite::Connection::open(store::index_path())
+        .unwrap()
+        .execute("DELETE FROM meta", [])
+        .unwrap();
+    assert!(store::load_index(&config).unreadable);
+}
+
+#[test]
+fn une_sauvegarde_de_l_ancien_index_n_est_jamais_remplacee() {
+    let s = Sandbox::new("bak-double");
+    let config = Config::default();
+    let bak = store::legacy_index_path().with_extension("json.bak");
+    std::fs::write(&bak, "des mois purges ailleurs").unwrap();
+    std::fs::write(store::legacy_index_path(), "{}").unwrap();
+    store::save_index(
+        index_with(vec![event(trace_core::util::now_ms(), 1)]),
+        &config,
+    );
+    assert_eq!(
+        std::fs::read_to_string(&bak).unwrap(),
+        "des mois purges ailleurs"
+    );
+    let kept = std::fs::read_dir(&s.dir)
+        .unwrap()
+        .flatten()
+        .filter(|f| f.file_name().to_string_lossy().ends_with(".bak"))
+        .count();
+    assert_eq!(kept, 2);
+}
+
+#[test]
+fn un_sous_champ_absent_ne_reinitialise_pas_la_configuration() {
+    let _s = Sandbox::new("cfg-sous-champ");
+    std::fs::write(
+        store::config_path(),
+        r#"{"currency":"EUR","carbon":{"gridKey":"france"},"alerts":{"enabled":false}}"#,
+    )
+    .unwrap();
+    let c = store::load_config();
+    assert_eq!(c.currency, "EUR");
+    assert_eq!(c.carbon.grid_key, "france");
+    assert_eq!(c.carbon.local_grid_key, "france");
+    assert!(!c.alerts.enabled);
+    assert_eq!(c.alerts.thresholds, vec![80.0, 95.0]);
+}
+
+#[test]
+fn une_configuration_illisible_est_mise_de_cote() {
+    let _s = Sandbox::new("cfg-illisible");
+    let text = r#"{"currency":"EUR", "limits": {"#;
+    std::fs::write(store::config_path(), text).unwrap();
+    let c = store::load_config();
+    assert_eq!(c.currency, "USD");
+    store::save_config(&c).unwrap();
+    let aside = store::config_path().with_extension("unreadable.json");
+    assert_eq!(std::fs::read_to_string(aside).unwrap(), text);
+}
+
+#[test]
+fn une_cle_mal_collee_est_refusee() {
+    let _s = Sandbox::new("cle-mal-formee");
+    for bad in ["sk-ant\nadmin", "sk-ant\u{a0}admin", "clé"] {
+        assert!(trace_core::secrets::set("anthropic", Some(bad)).is_err());
+    }
+    assert_eq!(trace_core::secrets::get("anthropic"), None);
+    trace_core::secrets::set("anthropic", Some(" sk-ant-admin \n")).unwrap();
+    assert_eq!(
+        trace_core::secrets::get("anthropic").as_deref(),
+        Some("sk-ant-admin")
+    );
+}

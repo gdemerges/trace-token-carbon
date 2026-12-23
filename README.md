@@ -606,7 +606,7 @@ the CLI can read while the app writes. An `index.json` left by an
 earlier version is read once, moved into the database on the next write, then
 kept aside as `index.json.bak`: it can carry months the tools have since
 purged. For the same reason, a database that exists but can't be read is never
-written over.
+written over, and a row this version can't parse is left in place.
 
 ### A single process writes the index
 
@@ -657,9 +657,9 @@ tools:
 - **Codex** keeps its rollouts much longer; its oldest files (`.json`
   format, pre-2026) contain no counters either.
 
-Widening the retention setting automatically triggers a full re-read of the
-sources: already-trimmed history wouldn't come back on its own, since
-collectors resume reading from an offset.
+A retention of 0 disables trimming. Widening the setting automatically
+triggers a full re-read of the sources: already-trimmed history wouldn't
+come back on its own, since collectors resume reading from an offset.
 
 ## Cross-check: why the numbers differ from `stats-cache.json`
 

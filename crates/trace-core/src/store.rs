@@ -97,10 +97,22 @@ pub fn owner_path() -> PathBuf {
 
 /// Écriture atomique : fichier temporaire, permissions, puis `rename`.
 pub(crate) fn write_atomic(file: &PathBuf, data: &str, _mode: u32) -> std::io::Result<()> {
+    use std::io::Write;
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, data)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    // Le mode à la CRÉATION : posé après coup, il laissait le contenu lisible
+    // un instant. Et de nouveau ensuite, pour un temporaire resté là.
     #[cfg(unix)]
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(_mode))?;
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(_mode);
+    }
+    let mut out = opts.open(&tmp)?;
+    #[cfg(unix)]
+    out.set_permissions(fs::Permissions::from_mode(_mode))?;
+    out.write_all(data.as_bytes())?;
+    drop(out);
     fs::rename(&tmp, file)
 }
 
@@ -114,11 +126,21 @@ fn read_json<T: for<'de> Deserialize<'de>>(file: &PathBuf) -> Option<T> {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct CarbonConfig {
     pub grid_key: String,
     pub local_grid_key: String,
     pub pue: Option<f64>,
+}
+
+impl Default for CarbonConfig {
+    fn default() -> Self {
+        Self {
+            grid_key: "us-average".into(),
+            local_grid_key: "france".into(),
+            pue: None,
+        }
+    }
 }
 
 /// Provenance d'une limite calibrée à la main.
@@ -132,11 +154,21 @@ pub struct LimitMeta {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AlertsConfig {
     pub enabled: bool,
     pub thresholds: Vec<f64>,
     pub projection: bool,
+}
+
+impl Default for AlertsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            thresholds: vec![80.0, 95.0],
+            projection: true,
+        }
+    }
 }
 
 /// Le prix mensuel des abonnements, en dollars. Absent = pas de comparaison.
@@ -232,18 +264,10 @@ impl Default for Config {
             openai_admin_key: None,
             claude_analytics_key: None,
             api_lookback_days: 30,
-            carbon: CarbonConfig {
-                grid_key: "us-average".into(),
-                local_grid_key: "france".into(),
-                pue: None,
-            },
+            carbon: CarbonConfig::default(),
             limits: HashMap::new(),
             limit_meta: HashMap::new(),
-            alerts: AlertsConfig {
-                enabled: true,
-                thresholds: vec![80.0, 95.0],
-                projection: true,
-            },
+            alerts: AlertsConfig::default(),
             budget_monthly_usd: None,
             subscriptions: Subscriptions::default(),
             team: TeamConfig::default(),
@@ -297,13 +321,43 @@ impl Config {
     }
 }
 
+/// Lit `config.json`. Un fichier illisible est mis de côté avant qu'un réglage
+/// modifié ne le remplace par les valeurs par défaut : calibrages, tarifs
+/// personnalisés et seuils y sont saisis à la main.
+fn read_config() -> Config {
+    let path = config_path();
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::error!("configuration : lecture impossible : {e}");
+            }
+            return Config::default();
+        }
+    };
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        let aside = path.with_extension("unreadable.json");
+        // La position suffit : le message de serde citerait une valeur, et une
+        // version antérieure laissait des clés dans ce fichier.
+        log::error!(
+            "configuration illisible (ligne {}), copiée dans {}",
+            e.line(),
+            aside.display()
+        );
+        if let Err(e) = write_atomic(&aside, &text, 0o600) {
+            log::error!("configuration : copie impossible : {e}");
+        }
+        Config::default()
+    })
+}
+
 /// Charge la configuration, chaque champ absent prenant sa valeur par défaut,
 /// et les clés depuis le trousseau.
 ///
 /// Une clé encore en clair dans le fichier — écrite par une version
 /// antérieure — passe au trousseau, puis le fichier est réécrit sans elle.
 pub fn load_config() -> Config {
-    let mut config = read_json::<Config>(&config_path()).unwrap_or_default();
+    let mut config = read_config();
     let mut migrated = false;
     for provider in crate::secrets::PROVIDERS {
         let Some(slot) = config.admin_key_mut(provider) else {
@@ -537,7 +591,7 @@ pub fn adapt_index(idx: Index, config: &Config) -> Index {
     // collecteurs reprenant leur lecture à un offset. On remet les offsets à
     // zéro pour forcer une relecture complète — quelques centaines de
     // millisecondes, c'est indolore.
-    if idx.retention_days < config.retention_days || idx.features < INDEX_FEATURES {
+    if idx.retention_days < retention(config) || idx.features < INDEX_FEATURES {
         return Index {
             version: INDEX_VERSION,
             collectors: HashMap::new(),
@@ -555,6 +609,22 @@ pub fn adapt_index(idx: Index, config: &Config) -> Index {
         };
     }
     idx
+}
+
+/// La rétention, en jours. Zéro ou moins la désactive, comme pour la
+/// compaction : prise au mot, elle effacerait tout l'historique.
+fn retention(config: &Config) -> i64 {
+    if config.retention_days <= 0 {
+        i64::MAX
+    } else {
+        config.retention_days
+    }
+}
+
+/// L'instant situé `days` jours avant `now`, sans débordement : une valeur
+/// démesurée passerait sinon dans le futur, et tout serait élagué.
+fn days_before(now: i64, days: i64) -> i64 {
+    now.saturating_sub(days.saturating_mul(DAY_MS))
 }
 
 pub struct Compacted {
@@ -593,7 +663,7 @@ pub fn compact(
             folded: 0,
         };
     }
-    let cutoff = now - older_than_days * DAY_MS;
+    let cutoff = days_before(now, older_than_days);
     let (events, folded) = fold_hourly(events, cutoff);
     Compacted {
         events,
@@ -741,7 +811,7 @@ pub enum NotWritten {
 /// réussi alors qu'il disparaîtra au redémarrage serait un mensonge.
 pub fn persist_index(idx: Index, config: &Config) -> (Index, Result<(), NotWritten>) {
     let now = now_ms();
-    let cutoff = now - config.retention_days * DAY_MS;
+    let cutoff = days_before(now, retention(config));
 
     let kept: Vec<Event> = idx.events.into_iter().filter(|e| e.ts >= cutoff).collect();
     let folded = compact(kept, config.compact_after_days, now, idx.compacted_through);
@@ -751,7 +821,7 @@ pub fn persist_index(idx: Index, config: &Config) -> (Index, Result<(), NotWritt
         updated_at: now,
         // Mémorisée pour détecter un élargissement : les événements déjà
         // élagués ne reviendraient pas d'eux-mêmes, il faut relire les sources.
-        retention_days: config.retention_days,
+        retention_days: retention(config),
         compact_after_days: config.compact_after_days,
         compacted_through: idx.compacted_through.max(folded.compacted_through),
         collectors: idx.collectors,
@@ -789,7 +859,11 @@ pub fn persist_index(idx: Index, config: &Config) -> (Index, Result<(), NotWritt
             // purgés, et aucune relecture ne les rendrait.
             let legacy = legacy_index_path();
             if legacy.exists() {
-                let _ = fs::rename(&legacy, legacy.with_extension("json.bak"));
+                let mut aside = legacy.with_extension("json.bak");
+                if aside.exists() {
+                    aside = legacy.with_extension(format!("json.{now}.bak"));
+                }
+                let _ = fs::rename(&legacy, aside);
             }
             Ok(())
         }
@@ -892,7 +966,15 @@ fn with_ids(rows: Vec<(i64, String)>) -> Vec<(String, i64, String)> {
 
 /// Met une table en conformité avec les lignes voulues, en n'écrivant que
 /// ce qui a changé.
-fn sync_rows(tx: &Transaction, table: &str, rows: Vec<(i64, String)>) -> rusqlite::Result<()> {
+///
+/// Une ligne que cette version ne sait pas lire reste en place : la lecture l'a
+/// écartée, elle manque donc aux lignes voulues sans que personne ne l'ait
+/// retirée.
+fn sync_rows<T: for<'de> Deserialize<'de>>(
+    tx: &Transaction,
+    table: &str,
+    rows: Vec<(i64, String)>,
+) -> rusqlite::Result<()> {
     let wanted = with_ids(rows);
     let existing: HashSet<String> = {
         let mut stmt = tx.prepare(&format!("SELECT id FROM {table}"))?;
@@ -901,12 +983,16 @@ fn sync_rows(tx: &Transaction, table: &str, rows: Vec<(i64, String)>) -> rusqlit
     };
     let wanted_ids: HashSet<&str> = wanted.iter().map(|(id, _, _)| id.as_str()).collect();
 
+    let mut data_of = tx.prepare(&format!("SELECT data FROM {table} WHERE id = ?1"))?;
     let mut delete = tx.prepare(&format!("DELETE FROM {table} WHERE id = ?1"))?;
     for id in existing
         .iter()
         .filter(|id| !wanted_ids.contains(id.as_str()))
     {
-        delete.execute([id])?;
+        let data: String = data_of.query_row([id], |r| r.get(0))?;
+        if serde_json::from_str::<T>(&data).is_ok() {
+            delete.execute([id])?;
+        }
     }
     let mut insert = tx.prepare(&format!(
         "INSERT INTO {table} (id, ts, data) VALUES (?1, ?2, ?3)"
@@ -980,12 +1066,12 @@ fn write_db(idx: &Index) -> rusqlite::Result<()> {
     // L'emplacement des offsets avant la table `cursors`.
     tx.execute("DELETE FROM meta WHERE key = 'collectors'", [])?;
     sync_cursors(&tx, &idx.collectors)?;
-    sync_rows(
+    sync_rows::<Event>(
         &tx,
         "events",
         idx.events.iter().map(|e| (e.ts, to_json(e))).collect(),
     )?;
-    sync_rows(
+    sync_rows::<Quota>(
         &tx,
         "quota",
         idx.quota.iter().map(|q| (q.ts, to_json(q))).collect(),
@@ -998,6 +1084,8 @@ fn to_json<T: Serialize>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_default()
 }
 
+/// `None` pour une base encore vide : créée, mais dont la première écriture n'a
+/// pas abouti. Une base qui a des lignes et pas de version est abîmée.
 fn read_db() -> rusqlite::Result<Option<Index>> {
     let conn = open_db()?;
     let meta: HashMap<String, String> = {
@@ -1006,7 +1094,12 @@ fn read_db() -> rusqlite::Result<Option<Index>> {
         rows.collect::<rusqlite::Result<_>>()?
     };
     let Some(version) = meta.get("version").and_then(|v| v.parse().ok()) else {
-        return Ok(None);
+        let rows: i64 = conn.query_row("SELECT count(*) FROM events", [], |r| r.get(0))?;
+        return if rows == 0 && !meta.contains_key("version") {
+            Ok(None)
+        } else {
+            Err(rusqlite::Error::InvalidQuery)
+        };
     };
     let num = |k: &str| -> i64 { meta.get(k).and_then(|v| v.parse().ok()).unwrap_or(0) };
     let rows = |table: &str| -> rusqlite::Result<Vec<String>> {
@@ -1077,15 +1170,24 @@ fn read_db() -> rusqlite::Result<Option<Index>> {
 /// que son absence, et l'appelant ne doit surtout pas écrire par-dessus.
 fn read_stored_index() -> Result<Option<Index>, ()> {
     if index_path().exists() {
-        return match read_db() {
-            Ok(idx) => Ok(idx),
+        match read_db() {
+            Ok(Some(idx)) => return Ok(Some(idx)),
+            Ok(None) => {} // rien dedans : l'ancien index fait encore foi
             Err(e) => {
                 log::error!("index : lecture impossible : {e}");
-                Err(())
+                return Err(());
             }
-        };
+        }
     }
-    Ok(read_json::<Index>(&legacy_index_path()))
+    match fs::read_to_string(legacy_index_path()) {
+        // Illisible, il sera mis de côté tel quel à la première écriture.
+        Ok(text) => Ok(serde_json::from_str(&text).ok()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => {
+            log::error!("index : lecture impossible : {e}");
+            Err(())
+        }
+    }
 }
 
 /// Somme de tokens vide, exposée pour les appelants qui construisent un index
