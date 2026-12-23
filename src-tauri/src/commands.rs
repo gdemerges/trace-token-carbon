@@ -166,6 +166,13 @@ fn sys_locale() -> Option<String> {
 /// booléen n'y affichait qu'un « undefined » en cas d'échec.
 #[tauri::command(async)]
 pub fn key_set(state: State<'_, AppState>, provider: String, value: Option<String>) -> Value {
+    // Avant le trousseau, qui n'y est pour rien.
+    if value
+        .as_deref()
+        .is_some_and(|v| !trace_core::secrets::well_formed(v))
+    {
+        return json!({ "ok": false, "error": i18n::t("set.keyMalformed") });
+    }
     match state.set_key(&provider, value.as_deref()) {
         Ok(()) => {
             // La clé change ce que les sources peuvent lire : on relit tout de

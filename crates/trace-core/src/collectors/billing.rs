@@ -14,7 +14,7 @@
 
 use super::{Collected, Event};
 use crate::i18n::t;
-use crate::util::{now_ms, parse_flexible_ts, ureq_agent, Tokens};
+use crate::util::{keyed_agent, now_ms, parse_flexible_ts, request_error, Tokens};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -36,12 +36,14 @@ pub fn has_key(key: Option<&str>) -> bool {
 }
 
 fn agent() -> ureq::Agent {
-    ureq_agent(TIMEOUT)
+    keyed_agent(TIMEOUT)
 }
 
 /// Exécute une requête et rend le corps JSON, ou un message exploitable.
 pub(crate) fn fetch(req: ureq::Request, provider: &str, hint_key: &str) -> Result<Value, String> {
     match req.call() {
+        // Une redirection, qu'on ne suit pas : voir `keyed_agent`.
+        Ok(res) if res.status() >= 300 => Err(format!("{provider} {}", res.status())),
         Ok(res) => res.into_json().map_err(|e| e.to_string()),
         Err(ureq::Error::Status(code, res)) => {
             // La cause numéro un est l'usage d'une clé standard là où une clé
@@ -55,7 +57,7 @@ pub(crate) fn fetch(req: ureq::Request, provider: &str, hint_key: &str) -> Resul
             let body: String = body.chars().take(200).collect();
             Err(format!("{provider} {code}{hint}: {body}"))
         }
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(request_error(&e)),
     }
 }
 

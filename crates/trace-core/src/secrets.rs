@@ -64,10 +64,19 @@ pub fn get(provider: &str) -> Option<String> {
     }
 }
 
+/// Une clé tient en caractères ASCII visibles. Un retour à la ligne ou une
+/// espace insécable, ramassés au collage, la rendraient inutilisable.
+pub fn well_formed(value: &str) -> bool {
+    value.trim().bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// Enregistre la clé d'un fournisseur ; `None` ou une chaîne vide l'efface.
 pub fn set(provider: &str, value: Option<&str>) -> Result<(), String> {
     let account = account(provider)?;
     let value = value.map(str::trim).filter(|v| !v.is_empty());
+    if value.is_some_and(|v| !well_formed(v)) {
+        return Err(crate::i18n::t("set.keyMalformed"));
+    }
     let in_memory = with_memory(|m| match value {
         Some(v) => {
             m.insert(account.to_string(), v.to_string());

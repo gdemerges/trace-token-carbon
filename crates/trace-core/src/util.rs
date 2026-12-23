@@ -298,6 +298,43 @@ pub fn ureq_agent(timeout: std::time::Duration) -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(timeout).build()
 }
 
+/// L'agent des requêtes qui portent une clé ou un jeton.
+///
+/// Aucune redirection : `ureq` retire `Authorization` en changeant d'hôte,
+/// mais pas `x-api-key`, et une clé Admin partirait chez un tiers.
+pub fn keyed_agent(timeout: std::time::Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(timeout)
+        .redirects(0)
+        .https_only(true)
+        .build()
+}
+
+/// Le texte d'une erreur réseau, sans risque d'y recopier un secret.
+///
+/// Devant un en-tête invalide, `ureq` cite la ligne ENTIÈRE, donc la clé : ce
+/// message irait à l'écran et au journal.
+pub fn request_error(e: &ureq::Error) -> String {
+    if e.kind() == ureq::ErrorKind::BadHeader {
+        return crate::i18n::t("api.badHeader");
+    }
+    e.to_string()
+}
+
+/// Crée un fichier lisible de son seul propriétaire, sans jamais en écraser
+/// un : un export porte des noms de projets, parfois de personnes.
+pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)?.write_all(text.as_bytes())
+}
+
 /// Horodatage tel qu'une API JSON le rend, sous n'importe laquelle des deux
 /// formes usuelles : un nombre en secondes ou en millisecondes (au-delà de
 /// 1e11, c'est déjà des millisecondes), ou une chaîne RFC 3339.

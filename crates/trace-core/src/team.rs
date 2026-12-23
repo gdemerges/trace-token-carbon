@@ -19,7 +19,7 @@ use crate::collectors::billing::{self, has_key, ANTHROPIC, OPENAI};
 use crate::i18n::{t, tp};
 use crate::models::resolve_model;
 use crate::store::{self, Config};
-use crate::util::{parse_flexible_ts, ureq_agent};
+use crate::util::{keyed_agent, parse_flexible_ts};
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -203,7 +203,7 @@ fn next_page(v: &Value) -> Option<String> {
 }
 
 fn fetch_anthropic(id: &str, key: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> SourceData {
-    let agent = ureq_agent(TIMEOUT);
+    let agent = keyed_agent(TIMEOUT);
     let hint = if id == ENTERPRISE {
         "team.hint.analytics"
     } else {
@@ -252,7 +252,7 @@ fn fetch_anthropic(id: &str, key: &str, from: DateTime<Utc>, to: DateTime<Utc>) 
 }
 
 fn fetch_openai(key: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> SourceData {
-    let agent = ureq_agent(TIMEOUT);
+    let agent = keyed_agent(TIMEOUT);
     let auth = format!("Bearer {key}");
     let hint = "api.adminKeyRequired.openai";
     let read = |what: &str, groups: &[&str]| {

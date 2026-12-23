@@ -193,3 +193,67 @@ fn seules_les_adresses_https_connues_s_ouvrent() {
         "des identifiants ne déguisent pas l'hôte"
     );
 }
+
+#[test]
+fn une_cle_mal_formee_ne_ressort_jamais_dans_le_message_d_erreur() {
+    let agent = trace_core::util::keyed_agent(std::time::Duration::from_secs(1));
+    // Refusée avant toute connexion : l'adresse n'est jamais jointe.
+    let error = agent
+        .get("https://127.0.0.1:1/")
+        .set("x-api-key", "sk-ant-admin-secret\nsuite")
+        .call()
+        .expect_err("un en-tête invalide");
+    assert!(
+        error.to_string().contains("secret"),
+        "ureq recopie l'en-tête : c'est ce dont on se protège"
+    );
+    assert!(!trace_core::util::request_error(&error).contains("secret"));
+}
+
+#[test]
+fn une_cle_ne_part_qu_en_https() {
+    let agent = trace_core::util::keyed_agent(std::time::Duration::from_secs(1));
+    let error = agent.get("http://127.0.0.1:1/").call().unwrap_err();
+    assert_eq!(error.kind(), ureq::ErrorKind::InsecureRequestHttpsOnly);
+}
+
+#[test]
+fn une_redirection_n_emporte_pas_la_cle() {
+    use std::io::Read;
+    // Même réglage que `keyed_agent`, sans HTTPS que ce serveur ne parle pas.
+    let target = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    target.set_nonblocking(true).unwrap();
+    let front = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (from, to) = (front.local_addr().unwrap(), target.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = front.accept().unwrap();
+        let _ = s.read(&mut [0u8; 2048]);
+        write!(
+            s,
+            "HTTP/1.1 302 Found\r\nLocation: http://{to}/\r\nContent-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+    });
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let request = agent.get(&format!("http://{from}/")).set("x-api-key", "k");
+    let response = request.call().unwrap();
+    server.join().unwrap();
+    assert_eq!(response.status(), 302);
+    assert!(target.accept().is_err(), "le second hôte n'est pas joint");
+}
+
+#[test]
+fn un_export_est_prive_et_n_ecrase_rien() {
+    let path = tmp("prive").join("export.csv");
+    let _ = std::fs::remove_file(&path);
+    trace_core::util::write_private(&path, "un").unwrap();
+    let again = trace_core::util::write_private(&path, "deux").unwrap_err();
+    assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "un");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}

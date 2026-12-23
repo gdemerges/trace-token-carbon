@@ -17,7 +17,7 @@
 
 use super::{Cause, Collected, Quota};
 use crate::i18n::t;
-use crate::util::{home_dir, now_ms, parse_flexible_ts, ureq_agent};
+use crate::util::{home_dir, keyed_agent, now_ms, parse_flexible_ts, request_error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Mutex;
@@ -439,7 +439,7 @@ pub fn collect(min_interval: i64, persisted: Option<&LiveState>) -> Collected {
         }
     };
 
-    let agent = ureq_agent(TIMEOUT);
+    let agent = keyed_agent(TIMEOUT);
     let response = agent
         .get(ENDPOINT)
         .set("Authorization", &format!("Bearer {}", token.value))
@@ -483,7 +483,7 @@ pub fn collect(min_interval: i64, persisted: Option<&LiveState>) -> Collected {
             let msg = if e.to_string().contains("timed out") {
                 t("oauth.timeout")
             } else {
-                e.to_string()
+                request_error(&e)
             };
             return fail_transient(&msg, min_interval);
         }
