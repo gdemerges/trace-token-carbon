@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::os::unix::fs::PermissionsExt;
 
 const DAY_MS: i64 = 86_400_000;
+const HOUR_MS: i64 = 3_600_000;
 
 /// Emplacement des fichiers : le répertoire de configuration du système, jamais
 /// le dépôt ni le dossier de l'application.
@@ -663,7 +664,9 @@ pub fn compact(
             folded: 0,
         };
     }
-    let cutoff = days_before(now, older_than_days);
+    // À l'heure ronde, le grain du repli : une borne qui suit l'horloge change à
+    // chaque cycle, et avec elle la signature qui évite de réécrire l'index.
+    let cutoff = days_before(now, older_than_days).div_euclid(HOUR_MS) * HOUR_MS;
     let (events, folded) = fold_hourly(events, cutoff);
     Compacted {
         events,

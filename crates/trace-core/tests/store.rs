@@ -346,6 +346,21 @@ fn une_signature_inchangee_evite_de_reecrire() {
     assert_eq!(first, after.len() as u64);
 }
 
+/// Avec la compaction, réglage par défaut : sa borne suivait l'horloge à la
+/// milliseconde, et l'index se réécrivait à chaque cycle.
+#[test]
+fn la_borne_de_compaction_ne_force_pas_une_ecriture_par_cycle() {
+    let _s = Sandbox::new("signature-compaction");
+    let now = trace_core::util::now_ms();
+    let config = Config::default();
+    store::save_index(index_with(vec![event(now, 10)]), &config);
+    let first = store::load_index(&config).updated_at;
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    store::save_index(store::load_index(&config), &config);
+    assert_eq!(store::load_index(&config).updated_at, first);
+}
+
 #[test]
 fn l_index_fait_l_aller_retour_sans_perte() {
     let _s = Sandbox::new("index-roundtrip");
