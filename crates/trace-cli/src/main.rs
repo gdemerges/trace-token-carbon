@@ -99,6 +99,7 @@ fn origin_key(limit_source: Option<&str>) -> &'static str {
         Some("live-stale") => "cli.origin.liveStale",
         Some("derived") => "cli.origin.derived",
         Some("user") => "cli.origin.user",
+        Some("configured") => "origin.configured",
         _ => "cli.origin.rolling",
     }
 }
