@@ -126,3 +126,29 @@ fn une_limite_hebdomadaire_par_modele_n_est_pas_la_limite_globale() {
     assert_eq!(normalize_window("seven_day_oauth_apps"), None);
     assert_eq!(normalize_window("limits.weekly"), None);
 }
+
+/// Couper la source effaçait le report imposé par un 429 : la rallumer
+/// refrappait aussitôt l'API.
+#[test]
+fn une_source_coupee_garde_son_report() {
+    use trace_core::collectors::{anthropic_oauth::LiveState, collect_all};
+    let config = trace_core::store::Config {
+        // Toutes : ce test ne lit ni les journaux ni le réseau.
+        disabled_sources: [
+            "claude-code",
+            "codex-cli",
+            "anthropic-oauth",
+            "anthropic-api",
+            "openai-api",
+        ]
+        .map(String::from)
+        .to_vec(),
+        ..Default::default()
+    };
+    let live = LiveState {
+        retry_after: 42,
+        ..LiveState::default()
+    };
+    let out = collect_all(&config, &Default::default(), &live, false);
+    assert_eq!(out.live.retry_after, 42);
+}

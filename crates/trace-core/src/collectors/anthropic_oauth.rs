@@ -440,6 +440,7 @@ pub fn collect(min_interval: i64, persisted: Option<&LiveState>) -> Collected {
             return Collected::default().with_live(LiveStats {
                 configured: false,
                 errors: vec![e],
+                state: with_cache(|c| c.state.clone()),
                 ..LiveStats::default()
             })
         }

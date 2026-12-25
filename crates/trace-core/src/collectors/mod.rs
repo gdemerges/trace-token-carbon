@@ -530,7 +530,12 @@ pub fn collect_all(
             .collect()
     });
 
-    let mut out = CollectedAll::default();
+    // Une source coupée, ou un jeton expiré, ne rend pas d'état : l'ancien reste,
+    // et avec lui le report que le serveur nous a imposé.
+    let mut out = CollectedAll {
+        live: live.clone(),
+        ..CollectedAll::default()
+    };
     for mut part in parts {
         out.sources.append(&mut part.sources);
         out.events.append(&mut part.events);
