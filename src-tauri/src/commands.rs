@@ -111,6 +111,9 @@ pub fn config_set(app: AppHandle, state: State<'_, AppState>, mut patch: Value) 
             if c.locale != old_locale {
                 crate::rebuild_tray_menu(&app);
             }
+            if c.locale != old_locale || c.shortcut != old_shortcut {
+                windows::reload_popover(&app);
+            }
             crate::apply_launch_at_login(&app, c.launch_at_login);
             let mut v = to_value(&c);
             // Absent quand rien n'a changé : l'interface ne teste que `false`.

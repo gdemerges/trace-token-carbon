@@ -77,6 +77,14 @@ pub fn show_dashboard(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     builder.build()
 }
 
+/// Recharge le popover. Il vit caché d'un bout à l'autre de la session, et ne lit
+/// la langue et le raccourci qu'à son chargement.
+pub fn reload_popover(app: &AppHandle) {
+    if let Some(Err(e)) = popover(app).map(|w| w.reload()) {
+        log::warn!("rechargement du popover : {e}");
+    }
+}
+
 /// Ajuste le popover à la hauteur de son contenu, sans sortir de l'écran.
 pub fn resize_popover(win: &WebviewWindow, height: f64) {
     if !height.is_finite() {
