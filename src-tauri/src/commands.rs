@@ -94,8 +94,9 @@ pub fn config_set(app: AppHandle, state: State<'_, AppState>, mut patch: Value) 
     let old_shortcut = state.config().shortcut;
     let mut shortcut_ok = true;
     let requested = patch["shortcut"].as_str().map(|s| s.trim().to_string());
-    if let Some(new) = requested.filter(|n| *n != old_shortcut) {
-        shortcut_ok = crate::replace_shortcut(&app, &old_shortcut, &new);
+    let requested = requested.filter(|n| *n != old_shortcut);
+    if let Some(new) = &requested {
+        shortcut_ok = crate::replace_shortcut(&app, &old_shortcut, new);
         state.set_shortcut_registered(shortcut_ok || state.shortcut_registered());
         if !shortcut_ok {
             if let Some(p) = patch.as_object_mut() {
@@ -122,7 +123,12 @@ pub fn config_set(app: AppHandle, state: State<'_, AppState>, mut patch: Value) 
         }
         Err(e) => {
             log::error!("config_set : {e}");
-            config_get(state)
+            // Rien n'a été enregistré : le nouveau raccourci ne doit pas rester
+            // actif sous des réglages qui montrent l'ancien.
+            if let Some(new) = requested.filter(|_| shortcut_ok) {
+                crate::replace_shortcut(&app, &new, &old_shortcut);
+            }
+            json!({ "error": e })
         }
     }
 }

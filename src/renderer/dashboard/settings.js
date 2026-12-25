@@ -15,6 +15,9 @@ const gridOptions = (ctx) =>
     .sort((a, b) => a[1].value - b[1].value)
     .map(([k, g]) => [k, `${g.label} — ${nf(g.value)} g/kWh`]);
 
+/** La forme attendue d'une clé, tant qu'aucune n'est enregistrée. */
+const KEY_HINT = { anthropic: 'sk-ant-admin…', openai: 'sk-admin-…', analytics: 'sk-ant-…' };
+
 export async function openSettings(ctx) {
   const cfg = await window.trace.getConfig();
   const body = $('#settings-body');
@@ -111,21 +114,21 @@ export async function openSettings(ctx) {
       <label for="ak">${esc(t('set.anthropicKey'))}</label>
       <div class="help">${esc(t('set.anthropicKeyHelp'))}
         ${cfg.encryptionAvailable ? esc(t('set.keychainOk')) : `<strong class="c-hot">${esc(t('set.keychainKo'))}</strong>`}</div>
-      <div class="row2"><input type="password" id="ak" placeholder="${esc(cfg.hasKeys?.anthropic ? t('set.keyStored') : 'sk-ant-admin…')}" />
+      <div class="row2"><input type="password" id="ak" placeholder="${esc(cfg.hasKeys?.anthropic ? t('set.keyStored') : KEY_HINT.anthropic)}" />
         <button class="btn" id="save-ak">${esc(t('ui.save'))}</button></div>
       <div class="msg" id="ak-msg"></div>
     </div>
     <div class="field">
       <label for="ok">${esc(t('set.openaiKey'))}</label>
       <div class="help">${esc(t('set.openaiKeyHelp'))}</div>
-      <div class="row2"><input type="password" id="ok" placeholder="${esc(cfg.hasKeys?.openai ? t('set.keyStored') : 'sk-admin-…')}" />
+      <div class="row2"><input type="password" id="ok" placeholder="${esc(cfg.hasKeys?.openai ? t('set.keyStored') : KEY_HINT.openai)}" />
         <button class="btn" id="save-ok">${esc(t('ui.save'))}</button></div>
       <div class="msg" id="ok-msg"></div>
     </div>
     <div class="field">
       <label for="ek">${esc(t('set.analyticsKey'))}</label>
       <div class="help">${esc(t('set.analyticsKeyHelp'))}</div>
-      <div class="row2"><input type="password" id="ek" placeholder="${esc(cfg.hasKeys?.analytics ? t('set.keyStored') : 'sk-ant-…')}" />
+      <div class="row2"><input type="password" id="ek" placeholder="${esc(cfg.hasKeys?.analytics ? t('set.keyStored') : KEY_HINT.analytics)}" />
         <button class="btn" id="save-ek">${esc(t('ui.save'))}</button></div>
       <div class="msg" id="ek-msg"></div>
     </div>
@@ -141,11 +144,11 @@ export async function openSettings(ctx) {
       const msg = document.getElementById(msgId);
       const value = input.value.trim() || null;
       const res = await window.trace.setKey(provider, value);
-      msg.textContent = res.ok ? t('set.keySaved') : res.error;
+      msg.textContent = res.ok ? t(value ? 'set.keySaved' : 'set.keyErased') : res.error;
       msg.className = `msg ${res.ok ? 'c-carbon' : 'c-hot'}`;
       if (res.ok) {
         input.value = '';
-        if (value) input.placeholder = t('set.keyStored');
+        input.placeholder = value ? t('set.keyStored') : KEY_HINT[provider];
         ctx.reloadTeam();
       }
     });
@@ -174,14 +177,18 @@ export async function openSettings(ctx) {
         subscriptions: { anthropic: amount('#sub-a'), openai: amount('#sub-o') },
         team: { enabled: $('#team-on').checked, showNames: $('#team-names').checked, budgetUsd: amount('#team-budget') },
         locale: $('#lang').value,
-        compactAfterDays: Math.max(0, Number($('#compact').value) || 0),
+        compactAfterDays: Math.max(0, Math.round(Number($('#compact').value)) || 0),
         checkUpdates: $('#updates').checked,
         shortcut: $('#sc').value.trim(),
         carbon: { ...(cfg.carbon || {}), gridKey: $('#grid').value },
         trayMetric: $('#tray').value,
-        refreshIntervalSec: Number($('#interval').value) || 60,
+        refreshIntervalSec: Math.max(0, Math.round(Number($('#interval').value))) || 60,
         launchAtLogin: $('#login').checked,
       });
+      if (res?.error) {
+        toast(t('set.saveFailed', { error: res.error }), 'error');
+        return;
+      }
       // Changer de langue change tout l'écran, jusqu'aux libellés calculés
       // par le cœur : on reprend le catalogue avant de repeindre. Et tout
       // réglage peut changer un chiffre (budget, mix, abonnement) : on relit

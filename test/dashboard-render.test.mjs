@@ -466,6 +466,55 @@ test('les réglages envoient les abonnements, et null quand le champ est vide', 
   }
 });
 
+/** Ouvre les réglages : jsdom ne connaît pas les dialogues modaux. */
+async function openSettingsIn(ui) {
+  const state = { closed: false };
+  ui.$('#settings').showModal = () => {};
+  ui.$('#settings').close = () => { state.closed = true; };
+  await ui.click('#settings-btn');
+  return state;
+}
+
+test('des réglages refusés se disent, sans fermer la fenêtre', async () => {
+  const ui = await mount({ trace: { setConfig: async () => ({ error: 'disque plein' }) } });
+  try {
+    const dialog = await openSettingsIn(ui);
+    await ui.click('#save-settings');
+    assert.equal(dialog.closed, false);
+    assert.match(ui.$('#toast').textContent, /disque plein/);
+  } finally {
+    ui.restore();
+  }
+});
+
+test('une durée à virgule est arrondie : le cœur n’accepte que des entiers', async () => {
+  let patch = null;
+  const ui = await mount({ trace: { setConfig: async (p) => { patch = p; return {}; } } });
+  try {
+    await openSettingsIn(ui);
+    ui.$('#interval').value = '30.4';
+    ui.$('#compact').value = '90.6';
+    await ui.click('#save-settings');
+    assert.equal(patch.refreshIntervalSec, 30);
+    assert.equal(patch.compactAfterDays, 91);
+  } finally {
+    ui.restore();
+  }
+});
+
+test('effacer une clé ne la dit pas enregistrée', async () => {
+  const ui = await mount({ mutate: (s) => { s.config.hasKeys = { anthropic: true }; } });
+  try {
+    await openSettingsIn(ui);
+    assert.match(ui.$('#ak').placeholder, /enregistrée/);
+    await ui.click('#save-ak');
+    assert.equal(ui.$('#ak').placeholder, 'sk-ant-admin…');
+    assert.equal(ui.$('#ak-msg').textContent, 'Clé effacée.');
+  } finally {
+    ui.restore();
+  }
+});
+
 test('un coût inconnu se lit « — », jamais zéro', async () => {
   const ui = await mount({
     mutate: (s) => {
