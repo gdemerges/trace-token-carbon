@@ -314,7 +314,7 @@ fn scale_of(g: &Gauge) -> Option<Scale> {
     let percent = g.percent?;
     let limit = g
         .limit
-        .or_else(|| (g.used > 0.0 && percent > 0.0).then(|| g.used / (percent / 100.0)))?;
+        .or_else(|| (g.used > 0.0 && percent > 0.0).then_some(g.used / (percent / 100.0)))?;
     if !limit.is_finite() || limit <= 0.0 {
         return None;
     }
