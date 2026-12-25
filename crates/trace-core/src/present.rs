@@ -60,7 +60,9 @@ pub fn tray_title(snapshot: &Snapshot, config: &Config) -> String {
                 format!("{} M", (n / 1e6).round())
             }
         }
-        "cost" => format!("${:.0}", totals.cost_usd),
+        "cost" => totals
+            .known_cost()
+            .map_or_else(|| t("tray.none"), |c| format!("${c:.0}")),
         "carbon" => format!("{:.1} kg", totals.carbon.grams_co2e.mid / 1000.0),
         // `session` et tout réglage inconnu : la fenêtre qui bloquera en premier.
         _ => match primary_gauge(snapshot).and_then(|g| g.percent) {
@@ -107,7 +109,12 @@ pub fn tray_tooltip(snapshot: &Snapshot) -> String {
         "tray.totals",
         &[
             ("days", snapshot.range.days.to_string()),
-            ("cost", format!("${:.2}", totals.cost_usd)),
+            (
+                "cost",
+                totals
+                    .known_cost()
+                    .map_or_else(|| t("tray.none"), |c| format!("${c:.2}")),
+            ),
             (
                 "carbon",
                 format!("{:.1} kg", totals.carbon.grams_co2e.mid / 1000.0),

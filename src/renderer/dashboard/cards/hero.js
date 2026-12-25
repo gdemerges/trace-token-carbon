@@ -1,4 +1,4 @@
-import { nf, tokens, usd, co2, energy, esc } from '../../shared/format.js';
+import { nf, tokens, usd, knownCost, co2, energy, esc } from '../../shared/format.js';
 import { t } from '../../shared/i18n.js';
 import { $ } from '../dom.js';
 import { trendChip } from './common.js';
@@ -29,7 +29,7 @@ export function renderHero(ctx) {
   // eslint-disable-next-line no-unsanitized/property -- audité : texte échappé par esc(), nombres formatés, fragments construits ici
   $('#figures').innerHTML = [
     fig('tokens', t('hero.tokens'), tokens(tot.tokens.total), chip(tr.tokens), esc(t('hero.requests', { n: nf(tot.requests) }))),
-    fig('cost', t('hero.cost'), usd(tot.costUSD), chip(tr.cost), esc(t('hero.cacheSaved', { amount: usd(tot.cacheSavingsUSD) }))),
+    fig('cost', t('hero.cost'), knownCost(tot), chip(tr.cost), esc(t('hero.cacheSaved', { amount: usd(tot.cacheSavingsUSD) }))),
     fig('carbon', t('hero.carbon'), co2(c.mid), chip(tr.carbon), `${co2(c.min)} – ${co2(c.max)}`),
     fig(null, t('hero.energy'), energy(tot.carbon.energyWh.mid), '', `${energy(tot.carbon.energyWh.min)} – ${energy(tot.carbon.energyWh.max)}`),
   ].join('');

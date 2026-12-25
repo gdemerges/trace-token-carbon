@@ -270,7 +270,7 @@ fn main() {
         t("cli.tokens"),
         c.off,
         c.blue,
-        pad(&usd(cost_or_none(tot)), 9),
+        pad(&usd(tot.known_cost()), 9),
         c.off,
         c.dim,
         t("cli.cost"),
@@ -464,16 +464,6 @@ fn finish(outcome: Result<String, String>) {
             eprintln!("trace: {e}");
             std::process::exit(1);
         }
-    }
-}
-
-/// Un coût inconnu ne doit pas se fondre dans un total en se faisant passer
-/// pour la gratuité — jusque dans l'affichage.
-fn cost_or_none(tot: &trace_core::aggregate::Totals) -> Option<f64> {
-    if tot.cost_unknown && tot.cost_usd == 0.0 {
-        None
-    } else {
-        Some(tot.cost_usd)
     }
 }
 

@@ -410,6 +410,14 @@ fn subagents(events: &[Event], opts: &Options) -> Subagents {
     }
 }
 
+impl Totals {
+    /// Le coût à afficher : `None` quand aucun tarif n'est connu, pour ne pas
+    /// faire passer l'inconnu pour la gratuité.
+    pub fn known_cost(&self) -> Option<f64> {
+        (!self.cost_unknown || self.cost_usd != 0.0).then_some(self.cost_usd)
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Previous {
@@ -710,7 +718,11 @@ pub fn export_rows(events: &[Event], opts: &Options) -> Vec<Vec<String>> {
                 } else {
                     format!("{:.6}", g.cost_usd)
                 },
-                format!("{:.6}", g.cost_without_cache_usd),
+                if g.cost_unknown {
+                    String::new()
+                } else {
+                    format!("{:.6}", g.cost_without_cache_usd)
+                },
                 format!("{:.3}", g.carbon.grams_co2e.min),
                 format!("{:.3}", g.carbon.grams_co2e.mid),
                 format!("{:.3}", g.carbon.grams_co2e.max),

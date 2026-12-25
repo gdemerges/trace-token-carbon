@@ -17,7 +17,7 @@ const nounsanitized = require('eslint-plugin-no-unsanitized');
 const SAFE_HTML = [
   'esc',
   // Nombres formatés par Intl : chiffres, séparateurs, unités fixes.
-  'nf', 'tokens', 'usd', 'co2', 'energy', 'water', 'pct', 'shortDate',
+  'nf', 'tokens', 'usd', 'knownCost', 'co2', 'energy', 'water', 'pct', 'shortDate',
   // Balisage construit ici, à partir de clés connues et de nombres.
   'providerMark', 'trendChip',
 ];

@@ -121,4 +121,6 @@ fn un_nom_de_projet_ne_devient_pas_une_formule() {
     for cell in [&rows[1][2], &rows[1][4]] {
         assert!(!cell.starts_with(['=', '@']), "{cell}");
     }
+    // Modèle sans tarif : les deux colonnes de coût restent vides.
+    assert_eq!((rows[1][11].as_str(), rows[1][12].as_str()), ("", ""));
 }

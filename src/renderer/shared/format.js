@@ -28,6 +28,9 @@ export function usd(n) {
   return `$${nf(n, n >= 0.01 ? 3 : 4)}`;
 }
 
+/** Le coût d'un groupe ou d'un total : sans aucun tarif connu, « — » et non zéro. */
+export const knownCost = (x) => usd(x.costUnknown && !x.costUSD ? null : x.costUSD);
+
 /** Masse de CO₂e, avec l'unité qui garde 2-3 chiffres significatifs. */
 export function co2(grams) {
   grams = grams || 0;

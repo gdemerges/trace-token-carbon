@@ -1,6 +1,6 @@
 // Où vont les tokens : par modèle, par nature, par projet.
 
-import { nf, tokens, usd, co2, pct, esc } from '../../shared/format.js';
+import { nf, tokens, usd, knownCost, co2, pct, esc } from '../../shared/format.js';
 import { providerMark, PROVIDER_LABEL } from '../../shared/marks.js';
 import { t, intl } from '../../shared/i18n.js';
 import { card, changeCell } from './common.js';
@@ -106,7 +106,7 @@ export function projectsCard(ctx) {
   const rows = ctx.snap.report.byProject.slice(0, 10).map((p) => `<tr>
       <td><div class="name-cell"><span>${esc(p.key)}</span></div></td>
       <td class="num">${tokens(p.tokens.total)}</td>
-      <td class="num c-cost">${usd(p.costUSD)}</td>
+      <td class="num c-cost">${knownCost(p)}</td>
       <td class="num c-carbon">${co2(p.carbon.gramsCO2e.mid)}</td>
       ${changeCell(p, total)}</tr>`).join('');
   // eslint-disable-next-line no-unsanitized/method -- audité : texte échappé par esc(), nombres formatés, fragments construits ici

@@ -466,6 +466,22 @@ test('les réglages envoient les abonnements, et null quand le champ est vide', 
   }
 });
 
+test('un coût inconnu se lit « — », jamais zéro', async () => {
+  const ui = await mount({
+    mutate: (s) => {
+      Object.assign(s.report.totals, { costUSD: 0, costUnknown: true });
+      Object.assign(s.report.byProject[0], { key: 'sans-tarif', costUSD: 0, costUnknown: true });
+    },
+  });
+  try {
+    assert.equal(ui.$('#figures .m-cost .v .num').textContent, '—');
+    const row = [...ui.document.querySelectorAll('#main tr')].find((r) => r.textContent.includes('sans-tarif'));
+    assert.equal(row.querySelector('.c-cost').textContent, '—');
+  } finally {
+    ui.restore();
+  }
+});
+
 test('la part des sous-agents se lit dans la nature des tokens', async () => {
   const ui = await mount();
   try {

@@ -1,4 +1,4 @@
-import { tokens, usd, co2, pct, ago, esc } from '../shared/format.js';
+import { tokens, usd, knownCost, co2, pct, ago, esc } from '../shared/format.js';
 import { gauge } from '../shared/charts.js';
 import { providerMark } from '../shared/marks.js';
 import { groupByProduct, originLabel, timingLabel, projectionLabel } from '../shared/gauges.js';
@@ -123,7 +123,7 @@ function paint() {
   triad.innerHTML = `
     <div><div class="legend">${esc(t('metric.tokens'))}</div><div class="v num c-tokens">${tokens(tot.tokens.total)}</div>
          <div class="x faint num">${esc(t('triad.requests', { n: tokens(tot.requests) }))}</div></div>
-    <div><div class="legend">${esc(t('metric.cost'))}</div><div class="v num c-cost">${usd(tot.costUSD)}</div>
+    <div><div class="legend">${esc(t('metric.cost'))}</div><div class="v num c-cost">${knownCost(tot)}</div>
          <div class="x faint num">${esc(t('triad.saved', { amount: usd(tot.cacheSavingsUSD) }))}</div></div>
     <div><div class="legend">CO₂e</div><div class="v num c-carbon">${co2(c.mid)}</div>
          <div class="x faint num">${co2(c.min)} – ${co2(c.max)}</div></div>`;

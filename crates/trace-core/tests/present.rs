@@ -166,6 +166,15 @@ fn sans_echelle_sure_un_tiret_plutot_qu_un_zero_invente() {
 }
 
 #[test]
+fn un_cout_sans_tarif_connu_n_est_pas_gratuit() {
+    let mut s = snap_with(vec![], 1_000, 0.0, 0.0);
+    assert_eq!(tray_title(&s, &metric("cost")), "$0");
+    s.report.totals.cost_unknown = true;
+    assert_eq!(tray_title(&s, &metric("cost")), "—");
+    assert!(!tray_tooltip(&s).contains("$0"));
+}
+
+#[test]
 fn les_tokens_passent_au_milliard_sans_changer_de_largeur() {
     let petit = snap_with(vec![], 4_200_000, 0.0, 0.0);
     assert_eq!(tray_title(&petit, &metric("tokens")), "4 M");
